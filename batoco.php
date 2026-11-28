@@ -9,8 +9,8 @@
 //This code isn't designed to be efficient, but aiming for clarity so I can remember what it is supposed to do
 //twenty years from now
 
-//Set route to php for unix environments
-#!/usr/bin/php
+//Run from the command line with: php batoco.php input.txt [options]
+//or call it through a web server (see parseWebOptions() for the accepted parameters).
 
 //Machine types SPECTRUM, NF300, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT
 
@@ -18,7 +18,26 @@ global $parseOptions;
 global $basicLines;
 
 
-ini_set("auto_detect_line_endings", true);
+//Line endings are normalised when the input file is read, so the deprecated
+//auto_detect_line_endings setting is no longer needed.
+define("WEB_MODE", PHP_SAPI !== 'cli');
+//Web mode reads input files from WEB_INPUT_DIR (only with these extensions) and writes
+//output files to WEB_OUTPUT_DIR. Define either constant before this point, or edit here.
+if(!defined("WEB_INPUT_DIR")) define("WEB_INPUT_DIR", __DIR__);
+if(!defined("WEB_OUTPUT_DIR")) define("WEB_OUTPUT_DIR", __DIR__);
+define("WEB_INPUT_EXTENSIONS", ['txt','bas','asc','lst','zxb']);
+define("WEB_MAX_INPUT_BYTES", 1048576);
+//ZX80 variable names store the first letter as a five bit "reduced" letter in the low bits of the name byte.
+//false: A=1 ... Z=26 (character code minus 37, as the ZX81 does). true: the low five bits of the character code.
+//This is the one detail of the ZX80 variable format that wasn't confirmed, if variables made with
+//#!basic-vars: aren't found by the ZX80 then change it.
+define("ZX80_LETTER_MASK", false);
+
+//The tokeniser looks one character past the end of a line in places. PHP 7 ignored that silently,
+//PHP 8 reports a warning (and gives an empty string, which is what the code expects), so hide just that warning.
+set_error_handler(function($errno, $errstr) {
+    return strpos($errstr, 'Uninitialized string offset') !== false;
+}, E_WARNING | E_NOTICE);
 
 define("VERSION_NUMBER","0.2.0");
 define("DEFAULT_OUTPUT","out.tap");
@@ -34,27 +53,27 @@ define("DEFAULT_EXTENSION_80","o");
 // Replace all instances of array keys in  string with array values
 function strReplaceAssoc(array $replace, $subject) {
 
-    return str_replace(array_keys($replace), array_values($replace), $subject);    
- 
+    return str_replace(array_keys($replace), array_values($replace), $subject);
+
  }
  // Replace all instances of array keys in  string with array values case insensitive
  function strReplaceAssoci(array $replace, $subject) {
 
-    return str_ireplace(array_keys($replace), array_values($replace), $subject);    
- 
+    return str_ireplace(array_keys($replace), array_values($replace), $subject);
+
  }
 
  // Get string from between delimiters
  function getDelimitedString($string,$openingdelimiter,$closingdelimiter)
  {
     $pattern = "/".preg_quote($openingdelimiter, '/')."(.*?)".preg_quote($closingdelimiter, '/')."/";
-    preg_match($pattern, $string, Smatches);
+    preg_match($pattern, $string, $matches);
     return $matches[1] ?? '';
  }
 
-function frexp ( $number, $subMachine ) 
+function frexp ( $number, $subMachine )
 {
-    
+
     $returnArray = array();
     //Check if not a float and between -65535 and 65535
     if(($number==(int)$number && $number>=-65535 && $number<=65535 && $subMachine!="ZX81") or $subMachine == "ZX80")//NOTE ZX81 only stores variables as floats, ZX80 as integers
@@ -71,7 +90,7 @@ function frexp ( $number, $subMachine )
         }
         else
         {
-            $returnArray[] = 0x0E; 
+            $returnArray[] = 0x0E;
             $returnArray[] = 0x00;
             if($number < 0)
                 $returnArray[] = 0xFF;
@@ -81,7 +100,7 @@ function frexp ( $number, $subMachine )
             $returnArray[] = ($number & 0xff00) >> 8;
             $returnArray[] = 0x00;
         }
-            
+
     }
     else
     {
@@ -92,22 +111,22 @@ function frexp ( $number, $subMachine )
             $number /= 2.0;
             $exponent++;
         }
-        
+
         while ($number != 0 && $number < 0.5) {
             $number *= 2.0;
             $exponent--;
         }
-        
+
         if ($exponent < -128 || $exponent > 127) {
             Error("Exponent out of range (number too big). Exponent = ".$exponent);
         }
-        
+
         if ($number != 0) {
             $exponent = 128 + $exponent;
         }
         $number *= 2.0;
         $mantissa = 0;
-        
+
         for ($f = 0; $f < 32; $f++) {
             $mantissa = ($mantissa << 1) | intval($number);
             $number -= (int) intval($number);
@@ -122,305 +141,1280 @@ function frexp ( $number, $subMachine )
 
          /* finally, zero out the top bit */
          $mantissa &= 0x7FFFFFFF;
-        echo "Submachine=".$subMachine;
         //A numerical constant in the program is followed by its binary form, using the character CHR$ 14 followed by five bytes for the number itself.
         if($subMachine=="ZX81")
             $returnArray[] = 0X7E;
         else
-            $returnArray[] = 0x0E; 
+            $returnArray[] = 0x0E;
         $returnArray[] = $exponent; //Zero has a special representation in which all 5 bytes are 0.
         $returnArray[] = ($mantissa & 0xFF000000) >> 24;
         $returnArray[] = ($mantissa & 0xFF0000) >> 16;
-        $returnArray[] = ($mantissa & 0xFF00) >> 8; 
+        $returnArray[] = ($mantissa & 0xFF00) >> 8;
         $returnArray[] = $mantissa & 0XFF;
 
     }
     return $returnArray;
-  
+
 }
 
 
 //================================================================= end helper functions =================================================
-function usageHelp() {
-    echo "batoco.php - public domain by TaskmasterSoftware.\n\n";
+function usageHelp($exitCode = 1) {
+    echo "batoco.php - GPL v3 by TaskmasterSoftware.\n\n";
 
     echo "usage: php batoco [input_file] [-hlpr3v(vn)] [-a line] [-i incr] [-n speccy_filename]\n";
     echo "                [-o output_file] [-s line]\n\n";
-    echo "Informational Flags";
+    echo "Informational Flags\n";
     echo "        -vn     output version number.\n";
     echo "        -h      give this usage help.\n";
     echo "        -v      verbose mode.\n";
-    echo "Label-related Flags";
+    echo "Label-related Flags\n";
     echo "        -i      in labels mode, set line number incr. (default 2).\n";
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
-    echo "Settings Flags";
-    echo "        -m      set machine type, must be followed by one of these options SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300";
+    echo "Settings Flags\n";
+    echo "        -m      set machine type, must be followed by one of these options SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum filename (to be given in tape header).\n"; 
-    echo "        -o      specify output file (default",DEFAULT_OUTPUT,").\n";
+    echo "        -n      set Spectrum filename (to be given in tape header).\n";
+    echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
-    echo "        -z      output TZX file(only supported for SPECTRUM and TIMEX.\n";
+    echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "Deprecated Flags";
+    echo "        -w      output a WAV recording to play into the EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA).\n";
+    echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
+    echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
+    echo "        -cs     C64 only: lowercase letters in text are the unshifted ones (petcat's way).\n";
+    echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
+    echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
+    echo "Deprecated Flags\n";
     echo "        -3      output a +3DOS compatible file (default is .tap file).\n";
     echo "        -p      output .p instead (set ZX81 mode).\n";
-    exit(1);
+    exit($exitCode);
 }
 
 function Error($msg)
 {
- echo "Error: ".$msg.PHP_EOL;
- exit(2);
+    if(WEB_MODE)
+    {
+        //Anything echoed so far (verbose output, warnings) is sent along with the error
+        $log = "";
+        while(ob_get_level() > 0) $log .= ob_get_clean();
+        if(!headers_sent())
+        {
+            http_response_code(400);
+            header("Content-Type: text/plain; charset=utf-8");
+        }
+        echo $log."Error: ".$msg.PHP_EOL;
+        exit(2);
+    }
+    echo "Error: ".$msg.PHP_EOL;
+    exit(2);
 }
 
 function Warning($msg)
 {
- echo "Warning: ".$msg.PHP_EOL;
+    echo "Warning: ".$msg.PHP_EOL;
+}
+
+//Replace the extension of a file name, keeping any directory part
+function changeExtension($filename, $newExtension)
+{
+    $info = pathinfo($filename);
+    $dir = (isset($info['dirname']) && $info['dirname'] !== '.') ? $info['dirname'].DIRECTORY_SEPARATOR : '';
+    return $dir.$info['filename'].'.'.$newExtension;
+}
+
+//Turn an option value into an integer in a range, or stop with an error
+function intOption($value, $min, $max, $what)
+{
+    if(!is_scalar($value) || !preg_match('/^\s*-?\d+\s*$/', (string)$value))
+        Error($what." must be a whole number.");
+    $value = (int)$value;
+    if($value < $min || $value > $max)
+        Error($what." must be in the range ".$min." to ".$max.".");
+    return $value;
 }
 
 
 
 function parseCliOptions($argv, $nextParam, &$parseOptions)
 {
+    //Options that take a value must be followed by one
+    $needValue = function($option) use (&$nextParam, $argv) {
+        if($nextParam >= sizeof($argv))
+            Error("Option ".$option." needs a value.");
+        return $argv[$nextParam++];
+    };
+    $inputFound = false;
     while ($nextParam<sizeof($argv))
     {
         $currentParam = $argv[$nextParam]; $nextParam++;
-        if (substr($currentParam,0,1)=='-')
+        if (substr($currentParam,0,1)=='-' && strlen($currentParam) > 1)
         {
             $currentParam = strtoupper($currentParam);
             switch ($currentParam)
             {
                 case "-VN" : echo "Version number: ",VERSION_NUMBER,"\n";exit(0);
                 case "-V" : $parseOptions->verboseMode = true;break;
-                case "-A" : $parseOptions->autostartLine = $argv[$nextParam];
-        
-                            if($parseOptions->autostartLine > 9999)
-                            {
-                                Error("Auto-start line must be in the range 0 to 9999.");
-                            }
+                case "-A" : $parseOptions->autostartLine = intOption($needValue($currentParam), 0, 9999, "Auto-start line");
                             break;
-                case "-H" : usageHelp();
-                case "-I" : $parseOptions->setLabelModeIncrement = $argv[$nextParam];break;
+                case "-H" : usageHelp(0);
+                case "-I" : $parseOptions->setLabelModeIncrement = intOption($needValue($currentParam), 1, 1000, "Label line increment");break;
                 case "-L" : $parseOptions->useLabels = true;break;
-                case "-N" : $parseOptions->spectrumFilename = $argv[$nextParam];break;
-                case "-O" : $parseOptions->outputFilename = $argv[$nextParam];break;
+                case "-N" : $parseOptions->spectrumFilename = $needValue($currentParam);break;
+                case "-O" : $parseOptions->outputFilename = $needValue($currentParam);break;
                 case "-P" : $parseOptions->zx81Mode = true;$parseOptions->outputFormat = "P81";break;
                 case "-R" : $parseOptions->outputTapeMode = false;$parseOptions->outputRawFileMode = true;$parseOptions->outputFormat = "RAW";break;
                 case "-3" : $parseOptions->outputTapeMode = false;$parseOptions->outputPlus3DOSFileMode = true;$parseOptions->outputFormat = "DOS";break;
-                case "-S" : $parseOptions->setLabelsModeStartLineNumber = $argv[$nextParam];break;
-                case "-M" : $parseOptions->machineType = $argv[$nextParam];break;
+                case "-S" : $parseOptions->setLabelsModeStartLineNumber = intOption($needValue($currentParam), 0, 9999, "Label start line number");break;
+                case "-M" : $parseOptions->machineType = strtoupper($needValue($currentParam));break;
                 case "-Z" : $parseOptions->outputTZX = true;break;
                 case "-F" : $parseOptions->parseREM = true;break;
+                case "-W" : $parseOptions->outputWav = true;break;
+                case "-WR" : $parseOptions->wavRate = intOption($needValue($currentParam), 8000, 192000, "WAV sample rate");break;
+                case "-WI" : $parseOptions->wavInvert = true;break;
+                case "-CS" : $parseOptions->c64SwapCase = true;break;
+                case "-D" : $parseOptions->outputD64 = true;break;
+                case "-DN" : $parseOptions->diskName = $needValue($currentParam);break;
                 default: Error("$currentParam is not a valid option");
             }
-        } 
+        }
+        else
+        {
+            //The first thing that is not an option is the input file
+            if($inputFound)
+                Error("Unexpected extra argument: ".$currentParam);
+            $parseOptions->inputFilename = $currentParam;
+            $inputFound = true;
+        }
     }
-    $parseOptions->inputFilename = $argv[1];
+    if(!$inputFound)
+        usageHelp();
+}
+
+//Shared by the GET and POST parsers.
+//This file can be called like http://localhost/batoco.php?input=input.txt
+//Supported parameters are
+// v=on                     : Turns verbose mode on (the log is included in the response)
+// a=<autostartline>        : Sets the line number to auto run the program from
+// i=<IncrementInterval>    : In labels mode, set line number incr. (default 2).
+// l=on                     : use labels rather than line numbers.
+// n=<Filename>             : set Spectrum filename (to be given in tape header).
+// o=<OutputFilename>       : name of the output file, written to WEB_OUTPUT_DIR (letters, digits, . _ - only).
+// p=on                     : output .p instead (set ZX81 mode).
+// r=on                     : output raw headerless file (default is .tap file).
+// 3=on                     : output a +3DOS compatible file (default is .tap file).
+// s=<StartNumber>          : in labels mode, set starting line number
+// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300)
+// input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
+// z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
+// f=on                     : Tokenise the contents of REM statements
+// w=on                     : output a WAV recording to play into the machine's EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA)
+// wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
+// wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
+// cs=on                    : C64 only, lowercase letters in text are the unshifted ones (the way petcat does it)
+// d=on                     : C64 only, make a .D64 disk image holding the program (named by n= or the output file)
+// dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
+//e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
+function parseWebOptions($source, &$parseOptions)
+{
+    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dn'];
+    $a = array_change_key_case($source, CASE_UPPER);
+    $okUpper = array_map('strtoupper', $ok_key_names);
+    foreach(array_keys($a) as $key)
+    {
+        if(!in_array((string)$key, $okUpper, true))
+            Error("Bad Parameter Structure: Only use acceptable parameters.");
+    }
+    //Every value has to be a plain string (not an array such as o[]=x)
+    foreach($a as $value)
+    {
+        if(!is_string($value))
+            Error("Bad Parameter Structure: Only use acceptable parameters.");
+    }
+
+    if (array_key_exists("V",$a) ) $parseOptions->verboseMode = true;
+    if (array_key_exists("A",$a) ) $parseOptions->autostartLine = intOption($a['A'], 0, 9999, "Auto-start line");
+    if (array_key_exists("I",$a) ) $parseOptions->setLabelModeIncrement = intOption($a['I'], 1, 1000, "Label line increment");
+    if (array_key_exists("L",$a) ) $parseOptions->useLabels = true;
+    if (array_key_exists("N",$a) )
+    {
+        //The tape header only holds printable ASCII
+        $parseOptions->spectrumFilename = substr(preg_replace('/[^\x20-\x7E]/', '', $a['N']), 0, 10);
+    }
+    if (array_key_exists("O",$a) )
+    {
+        //Output is written into WEB_OUTPUT_DIR, so just a file name is accepted (no directories)
+        if(!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $a['O']))
+            Error("Output file name may only contain letters, digits, '.', '_' and '-' (maximum 64 characters).");
+        $parseOptions->outputFilename = $a['O'];
+    }
+    if (array_key_exists("P",$a) ) { $parseOptions->zx81Mode = true; $parseOptions->outputFormat = "P81"; }
+    if (array_key_exists("R",$a) ) { $parseOptions->outputTapeMode = false; $parseOptions->outputRawFileMode = true; $parseOptions->outputFormat = "RAW"; }
+    if (array_key_exists("3",$a) ) { $parseOptions->outputTapeMode = false; $parseOptions->outputPlus3DOSFileMode = true; $parseOptions->outputFormat = "DOS"; }
+    if (array_key_exists("S",$a) ) $parseOptions->setLabelsModeStartLineNumber = intOption($a['S'], 0, 9999, "Label start line number");
+    if (array_key_exists("M",$a) ) $parseOptions->machineType = strtoupper($a['M']);
+    if (array_key_exists("Z",$a) ) $parseOptions->outputTZX = true;
+    if (array_key_exists("F",$a) ) $parseOptions->parseREM = true;
+    if (array_key_exists("W",$a) ) $parseOptions->outputWav = true;
+    if (array_key_exists("WR",$a) ) $parseOptions->wavRate = intOption($a['WR'], 8000, 192000, "WAV sample rate");
+    if (array_key_exists("WI",$a) ) $parseOptions->wavInvert = true;
+    if (array_key_exists("CS",$a) ) $parseOptions->c64SwapCase = true;
+    if (array_key_exists("D",$a) ) $parseOptions->outputD64 = true;
+    if (array_key_exists("DN",$a) ) $parseOptions->diskName = $a['DN'];
+
+    if (!array_key_exists("INPUT",$a) )
+        Error("No input file given. Use ?input=<file> (one of: ".implode(", ", WEB_INPUT_EXTENSIONS)." files).");
+    $parseOptions->inputFilename = resolveWebInputFile($a['INPUT']);
+}
+
+//Web mode may only read ordinary BASIC text files from WEB_INPUT_DIR
+function resolveWebInputFile($name)
+{
+    if(!preg_match('/^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$/', $name))
+        Error("Invalid input file name.");
+    $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    if(!in_array($extension, WEB_INPUT_EXTENSIONS, true))
+        Error("Input files must have one of these extensions: ".implode(", ", WEB_INPUT_EXTENSIONS).".");
+    $dir = realpath(WEB_INPUT_DIR);
+    $path = $dir === false ? false : realpath($dir.DIRECTORY_SEPARATOR.$name);
+    if($path === false || !is_file($path) || dirname($path) !== $dir)
+        Error("File not found");
+    if(filesize($path) > WEB_MAX_INPUT_BYTES)
+        Error("Input file is too large.");
+    return $path;
 }
 
 function parsePostOptions(&$parseOptions)
 {
-    //This file can be called like http://localhost/batoco.php?input=input.txt
-    //Other supported parameters are
-    // v=on                     : Turns verbose mode on
-    // a=<autostartline>        : Sets the line number to auto run the program from
-    // i=<IncrementInterval>"   : In labels mode, set line number incr. (default 2).\n";
-    // l=on                     : use labels rather than line numbers.\n";
-    // n=<Filename>             : set Spectrum filename (to be given in tape header).";
-    // o=<OutputFilename>       : specify output file (default",DEFAULT_OUTPUT,").\n";
-    // p=on                     : output .p instead (set ZX81 mode).\n";
-    // r=on                     : output raw headerless file (default is .tap file).\n";
-    // 3=on                     : output a +3DOS compatible file (default is .tap file).\n";
-    // s=<StartNumber>          :in labels mode, set starting line number ";
-    // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
-    // f=on                     : Tokenise the contents of REM statements
-
-    //e.g. http://localhost/batoco.php?input=input.txt&n=Game&o=Game.tap
-
-    if (is_array($_POST)) 
-    {
-        $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f'];
-        $ok_keys = array_flip(array_filter($ok_key_names, function($arr_key) {
-            return array_key_exists($arr_key, $_POST);
-        }));
-    
-        $extras = array_diff_key($_POST, $ok_keys);
-        if(count($extras) > 0) {
-            Error ("Bad Parameter Structure: Only use acceptable parameters.");
-        }
-    }
-    //Set all key names to uppercase
-    $a=(array_change_key_case($_POST, CASE_UPPER));
-    if (array_key_exists("V",$a) )
-    {
-        $parseOptions->verboseMode = true;
-    }
-    if (array_key_exists("A",$a) )
-    {
-        $parseOptions->autostartLine = (int) $a['A'];
-        
-        if($parseOptions->autostartLine > 9999)
-        {
-            Error("Auto-start line must be in the range 0 to 9999.");
-        }
-    }
-    if (array_key_exists("I",$a) )
-    {
-        $parseOptions->setLabelModeIncrement = (int) $a['I'];
-    }
-    if (array_key_exists("L",$a) )
-    {
-        $parseOptions->useLabels = true;
-    }
-    if (array_key_exists("N",$a) )
-    {
-        $parseOptions->spectrumFilename = $a['N'];
-    }
-    if (array_key_exists("O",$a) )
-    {
-        $parseOptions->outputFilename = $a['O'];
-    }
-    if (array_key_exists("P",$a) )
-    {
-        //$parseOptions->zx81Mode = true;
-        $parseOptions->outputFormat = "P81";
-    }
-    if (array_key_exists("R",$a) )
-    {
-        //$parseOptions->outputTapeMode = false;$parseOptions->outputRawFileMode = true;
-        $parseOptions->outputFormat = "RAW";
-    }
-    if (array_key_exists("3",$a) )
-    {
-        //$parseOptions->outputTapeMode = false;$parseOptions->outputPlus3DOSFileMode = true;
-        $parseOptions->outputFormat = "DOS";
-    }
-    if (array_key_exists("S",$a) )
-    {
-        $parseOptions->setLabelsModeStartLineNumber = (int) $a['S'];
-    }
-    if (array_key_exists("INPUT",$a) )
-    {
-        $parseOptions->inputFilename = $a['INPUT'];
-    }
-    if (array_key_exists("M",$a) )
-    {
-        $parseOptions->machineType = $a['M'];
-    }
-    if (array_key_exists("Z",$a) )
-    {
-        $parseOptions->outputTZX = true;
-    }
-    if (array_key_exists("F",$a) )
-    {
-        $parseOptions->parseREM = true;
-    }
+    parseWebOptions($_POST, $parseOptions);
 }
+
 function parseURLOptions(&$parseOptions)
 {
-    //This file can be called like http://localhost/zx_htm2tap/batoco.php?input=inputfile.bas
-    // v=on                     : Turns verbose mode on
-    // a=<autostartline>        : Sets the line number to auto run the program from
-    // i=<IncrementInterval>"   : In labels mode, set line number incr. (default 2).\n";
-    // l=on                     : use labels rather than line numbers.\n";
-    // n=<Filename>             : set Spectrum filename (to be given in tape header).";
-    // o=<OutputFilename>       : specify output file (default",DEFAULT_OUTPUT,").\n";
-    // p=on                     : output .p instead (set ZX81 mode).\n";
-    // r=on                     : output raw headerless file (default is .tap file).\n";
-    // 3=on                     : output a +3DOS compatible file (default is .tap file).\n";
-    // s=<StartNumber>          : in labels mode, set starting line number ";
-    // input=<Input filename>   : Name of the file to read and convert
-    // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
-    // f=on                     : Tokenise the contents of REM statements
-
-    //e.g. http://localhost/zx_htm2tap/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
-    
-    if (is_array($_GET)) {
-        $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f'];
-        $ok_keys = array_flip(array_filter($ok_key_names, function($arr_key) {
-            return array_key_exists($arr_key, $_GET);
-        }));
-    
-        $extras = array_diff_key($_GET, $ok_keys);
-        if(count($extras) > 0) {
-            Error ("Bad Parameter Structure: Only use acceptable parameters.");
-        }
-    }
-    //Set all key names to uppercase
-    $a=(array_change_key_case($_GET, CASE_UPPER));
-    if (array_key_exists("V",$a) )
-    {
-        $parseOptions->verboseMode = true;
-    }
-    if (array_key_exists("A",$a) )
-    {
-        $parseOptions->autostartLine = (int) $a['A'];
-        
-        if($parseOptions->autostartLine > 9999)
-        {
-            Error("Auto-start line must be in the range 0 to 9999.");
-        }
-    }
-    if (array_key_exists("I",$a) )
-    {
-        $parseOptions->setLabelModeIncrement = (int) $a['I'];
-    }
-    if (array_key_exists("L",$a) )
-    {
-        $parseOptions->useLabels = true;
-    }
-    if (array_key_exists("N",$a) )
-    {
-        $parseOptions->spectrumFilename = $a['N'];
-    }
-    if (array_key_exists("O",$a) )
-    {
-        $parseOptions->outputFilename = $a['O'];
-    }
-    if (array_key_exists("P",$a) )
-    {
-        //$parseOptions->zx81Mode = true;
-        $parseOptions->outputFormat = "P81";
-    }
-    if (array_key_exists("R",$a) )
-    {
-        //$parseOptions->outputTapeMode = false;$parseOptions->outputRawFileMode = true;
-        $parseOptions->outputFormat = "RAW";
-    }
-    if (array_key_exists("3",$a) )
-    {
-        //$parseOptions->outputTapeMode = false;$parseOptions->outputPlus3DOSFileMode = true;
-        $parseOptions->outputFormat = "DOS";
-    }
-    if (array_key_exists("S",$a) )
-    {
-        $parseOptions->setLabelsModeStartLineNumber = (int) $a['S'];
-    }
-    if (array_key_exists("INPUT",$a) )
-    {
-        $parseOptions->inputFilename = $a['INPUT'];
-    }
-    if (array_key_exists("M",$a) )
-    {
-        $parseOptions->machineType = $a['M'];
-    }
-    if (array_key_exists("Z",$a) )
-    {
-        $parseOptions->outputTZX = true;
-    }
-    if (array_key_exists("F",$a) )
-    {
-        $parseOptions->parseREM = true;
-    }
-             
+    parseWebOptions($_GET, $parseOptions);
 }
+
+//Web mode: output files are written to WEB_OUTPUT_DIR and left there for another program to pick up
+function webSetup()
+{
+    ob_start();
+    $dir = realpath(WEB_OUTPUT_DIR);
+    if($dir === false || !is_dir($dir) || !is_writable($dir))
+        Error("The output directory does not exist or is not writable.");
+    //Relative output file names (and the temporary file used for headers) now resolve inside it
+    chdir($dir);
+}
+
+//Web mode: report what happened (the file itself stays on disk)
+function webFinish($parseOptions)
+{
+    $log = "";
+    while(ob_get_level() > 0) $log .= ob_get_clean();
+    header("Content-Type: text/plain; charset=utf-8");
+    if($parseOptions->verboseMode)
+        echo $log;
+    echo "OK: wrote ".$parseOptions->outputFilename." (".filesize($parseOptions->outputFilename)." bytes)".PHP_EOL;
+}
+
 //--------------------------------------------Add File Headers--------------------------------------------------------
+//=================================== Commodore 64 ===================================
+//A BASIC V2 program is a .PRG file: the load address ($0801), then each line as a pointer to the next line,
+//the line number, the tokenised text and a zero byte, and finally two zero bytes.
+define("DEFAULT_OUTPUT_C64", "out.prg");
+define("C64_LOAD_ADDRESS", 0x0801);
+define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
+
+//BASIC V2 keywords in token order, the first is token $80. Like the real tokeniser, the first keyword in this
+//order that matches is used, which is why TOTAL becomes TO + TAL and GOTO is found before GO.
+function c64Keywords()
+{
+    return array("END","FOR","NEXT","DATA","INPUT#","INPUT","DIM","READ","LET","GOTO","RUN","IF","RESTORE","GOSUB",
+        "RETURN","REM","STOP","ON","WAIT","LOAD","SAVE","VERIFY","DEF","POKE","PRINT#","PRINT","CONT","LIST","CLR",
+        "CMD","SYS","OPEN","CLOSE","GET","NEW","TAB(","TO","FN","SPC(","THEN","NOT","STEP","+","-","*","/","^","AND",
+        "OR",">","=","<","SGN","INT","ABS","USR","FRE","POS","SQR","RND","LOG","EXP","COS","SIN","TAN","ATN","PEEK",
+        "LEN","STR$","VAL","ASC","CHR$","LEFT$","RIGHT$","MID$","GO");
+}
+
+//Names for the control and graphics codes that can go in {braces}, the same names VICE's petcat uses
+function c64ControlCodes()
+{
+    return array(
+        'ctrl-a'=>0x01, 'ctrl-b'=>0x02, 'stop'=>0x03, 'ctrl-d'=>0x04, 'wht'=>0x05, 'ctrl-f'=>0x06,
+        'ctrl-g'=>0x07, 'dish'=>0x08, 'ensh'=>0x09, 'ctrl-k'=>0x0B, 'ctrl-l'=>0x0C, 'swlc'=>0x0E,
+        'ctrl-o'=>0x0F, 'ctrl-p'=>0x10, 'down'=>0x11, 'rvon'=>0x12, 'home'=>0x13, 'del'=>0x14,
+        'ctrl-u'=>0x15, 'ctrl-v'=>0x16, 'ctrl-w'=>0x17, 'ctrl-x'=>0x18, 'ctrl-y'=>0x19, 'ctrl-z'=>0x1A,
+        'esc'=>0x1B, 'red'=>0x1C, 'rght'=>0x1D, 'grn'=>0x1E, 'blu'=>0x1F, 'orng'=>0x81,
+        'f1'=>0x85, 'f3'=>0x86, 'f5'=>0x87, 'f7'=>0x88, 'f2'=>0x89, 'f4'=>0x8A,
+        'f6'=>0x8B, 'f8'=>0x8C, 'sret'=>0x8D, 'swuc'=>0x8E, 'blk'=>0x90, 'up'=>0x91,
+        'rvof'=>0x92, 'clr'=>0x93, 'inst'=>0x94, 'brn'=>0x95, 'lred'=>0x96, 'gry1'=>0x97,
+        'gry2'=>0x98, 'lgrn'=>0x99, 'lblu'=>0x9A, 'gry3'=>0x9B, 'pur'=>0x9C, 'left'=>0x9D,
+        'yel'=>0x9E, 'cyn'=>0x9F, 'cbm-k'=>0xA1, 'cbm-i'=>0xA2, 'cbm-t'=>0xA3, 'cbm-@'=>0xA4,
+        'cbm-g'=>0xA5, 'cbm-+'=>0xA6, 'cbm-m'=>0xA7, 'cbm-pound'=>0xA8, 'shift-pound'=>0xA9, 'cbm-n'=>0xAA,
+        'cbm-q'=>0xAB, 'cbm-d'=>0xAC, 'cbm-z'=>0xAD, 'cbm-s'=>0xAE, 'cbm-p'=>0xAF, 'cbm-a'=>0xB0,
+        'cbm-e'=>0xB1, 'cbm-r'=>0xB2, 'cbm-w'=>0xB3, 'cbm-h'=>0xB4, 'cbm-j'=>0xB5, 'cbm-l'=>0xB6,
+        'cbm-y'=>0xB7, 'cbm-u'=>0xB8, 'cbm-o'=>0xB9, 'shift-@'=>0xBA, 'cbm-f'=>0xBB, 'cbm-c'=>0xBC,
+        'cbm-x'=>0xBD, 'cbm-v'=>0xBE, 'cbm-b'=>0xBF, 'shift-*'=>0xC0, 'shift-+'=>0xDB, 'cbm--'=>0xDC,
+        'shift--'=>0xDD, 'cbm-*'=>0xDF
+    );
+}
+
+function initC64Arrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues)
+{
+    $keywordArray = array();
+    foreach(c64Keywords() as $index => $keyword) $keywordArray[$keyword] = 0x80 + $index;
+    $characterArray = array();
+    $controlCodeArray = array();
+    $controlCodeValues = array();
+}
+
+//The bytes for a {control code}: a name like {clr}, a number like {147} or {$93}, with an optional repeat count
+//such as {3 down} or {down*3}
+function c64ControlBytes($content, $where)
+{
+    static $codes = null;
+    if($codes === null) $codes = c64ControlCodes();
+    $content = trim($content);
+    $count = 1;
+    if(preg_match('/^(\d+)\s+(.+)$/', $content, $m)) { $count = (int)$m[1]; $content = trim($m[2]); }
+    elseif(preg_match('/^(.+?)\s*\*\s*(\d+)$/', $content, $m)) { $content = trim($m[1]); $count = (int)$m[2]; }
+    if($count < 1 || $count > 255)
+        Error("The repeat count in {".$content."} must be from 1 to 255".$where);
+    $key = strtolower($content);
+    if(preg_match('/^\d+$/', $key)) $code = (int)$key;
+    elseif(preg_match('/^\$([0-9a-f]{1,2})$/', $key, $h)) $code = hexdec($h[1]);
+    elseif($key == 'pi') $code = 0xFF;
+    elseif(preg_match('/^shift-([a-z])$/', $key, $sh)) $code = ord($sh[1]) + 0x60; //Shifted letters are $C1 to $DA
+    elseif(isset($codes[$key])) $code = $codes[$key];
+    else Error("Unknown control code {".$content."}".$where);
+    if($code < 1 || $code > 255)
+        Error("Control code {".$content."} must be from 1 to 255".$where);
+    return array_fill(0, $count, $code);
+}
+
+//One character of text (inside quotes, after REM or in DATA) as a PETSCII code. Returns array(code, next position).
+//Uppercase letters are the unshifted letters that show as capitals in the C64's start-up character set.
+//With $swapCase (petcat's way) lowercase letters are the unshifted ones, which suits the lowercase character set.
+function c64Char($text, $i, $swapCase, $where)
+{
+    $c = $text[$i];
+    $o = ord($c);
+    if($o >= 0x80)
+    {
+        if(substr($text, $i, 2) === "\xC2\xA3") return array(0x5C, $i + 2); //pound sign
+        if(substr($text, $i, 2) === "\xCF\x80") return array(0xFF, $i + 2); //pi
+        Error("A character with byte value ".sprintf("0x%02X", $o)." can't be stored".$where." - use a {...} code for it.");
+    }
+    if($c >= 'A' && $c <= 'Z') return array($swapCase ? $o + 0x80 : $o, $i + 1);
+    if($c >= 'a' && $c <= 'z')
+    {
+        $GLOBALS['c64SawLowercase'] = true;
+        return array($swapCase ? $o - 0x20 : $o + 0x60, $i + 1);
+    }
+    if($o >= 0x20 && $o <= 0x5F) return array($o, $i + 1); //Includes [ \ ] ^ and _ which are the pound, arrow and bracket codes
+    if($c == '~') return array(0xFF, $i + 1);
+    Error("The character '".($o < 0x20 ? sprintf("0x%02X", $o) : $c)."' can't be stored".$where." - use a {...} code for it.");
+}
+
+//One item of text: a character or a whole {control code}. Returns array(list of bytes, next position).
+function c64TextItem($text, $i, $swapCase, $where)
+{
+    if($text[$i] == '{')
+    {
+        $end = strpos($text, '}', $i);
+        if($end === false) Error("Missing } after a { code".$where);
+        return array(c64ControlBytes(substr($text, $i + 1, $end - $i - 1), $where), $end + 1);
+    }
+    $item = c64Char($text, $i, $swapCase, $where);
+    return array(array($item[0]), $item[1]);
+}
+
+//Turn the text of one line (after the line number) into tokenised bytes, the way the C64 does when a line is typed
+function c64Crunch($text, $swapCase, $where)
+{
+    static $keywords = null;
+    if($keywords === null) $keywords = c64Keywords();
+    $out = array();
+    $length = strlen($text);
+    $i = 0;
+    $inQuote = false;
+    $inData = false;
+    while($i < $length)
+    {
+        $c = $text[$i];
+        if($inQuote)
+        {
+            if($c == '"') { $inQuote = false; $out[] = 0x22; $i++; continue; }
+            $item = c64TextItem($text, $i, $swapCase, $where);
+            $out = array_merge($out, $item[0]);
+            $i = $item[1];
+            continue;
+        }
+        if($c == '"') { $inQuote = true; $out[] = 0x22; $i++; continue; }
+        if($inData)
+        {
+            //DATA items are plain text up to the next colon
+            if($c == ':') { $inData = false; $out[] = 0x3A; $i++; continue; }
+            $item = c64TextItem($text, $i, $swapCase, $where);
+            $out = array_merge($out, $item[0]);
+            $i = $item[1];
+            continue;
+        }
+        if($c == ' ' || $c == "\t") { $out[] = 0x20; $i++; continue; }
+        if($c == '?') { $out[] = 0x99; $i++; continue; } //? is short for PRINT
+        $matched = false;
+        foreach($keywords as $index => $keyword)
+        {
+            $size = strlen($keyword);
+            if(strncasecmp(substr($text, $i, $size), $keyword, $size) === 0 && $i + $size <= $length)
+            {
+                $out[] = 0x80 + $index;
+                $i += $size;
+                $matched = true;
+                if($keyword == "REM")
+                {
+                    //Everything after REM is a comment, quotes mean nothing
+                    while($i < $length)
+                    {
+                        $item = c64TextItem($text, $i, $swapCase, $where);
+                        $out = array_merge($out, $item[0]);
+                        $i = $item[1];
+                    }
+                }
+                elseif($keyword == "DATA") $inData = true;
+                break;
+            }
+        }
+        if($matched) continue;
+        if($c == '{')
+            Error("Control codes like {clr} can only be used inside quotes, REM or DATA".$where);
+        if(ctype_alpha($c)) { $out[] = ord(strtoupper($c)); $i++; continue; } //Letters in code are always the unshifted ones
+        $item = c64Char($text, $i, $swapCase, $where);
+        $out[] = $item[0];
+        $i = $item[1];
+    }
+    return $out;
+}
+
+//The first keyword hidden in a variable name, if any. The tokeniser would split the name there.
+function c64KeywordInName($name)
+{
+    $keywords = c64Keywords();
+    for($i = 0; $i < strlen($name); $i++)
+    {
+        foreach($keywords as $keyword)
+        {
+            $size = strlen($keyword);
+            if(strncasecmp(substr($name, $i), $keyword, $size) === 0 && strlen($name) - $i >= $size) return $keyword;
+        }
+    }
+    return null;
+}
+
+//Check the alias names for the C64's rules: no keywords hidden inside, and only two characters count
+function c64CheckAliases($aliases)
+{
+    $significant = array();
+    foreach($aliases as $long => $short)
+    {
+        $hidden = c64KeywordInName(rtrim($short, '$'));
+        if($hidden !== null)
+            Error("The alias ".$long."=".$short." won't work, the C64 would read the keyword ".$hidden." inside ".$short.".");
+        $suffix = (substr($short, -1) === '$') ? '$' : '';
+        $significant[substr(rtrim($short, '$'), 0, 2).$suffix][$short] = true;
+    }
+    foreach($significant as $key => $names)
+    {
+        if(count($names) > 1)
+            Warning("On the C64 only the first two characters of a variable name count, so ".implode(" and ", array_keys($names))." are the same variable.");
+    }
+}
+
+//------------------------------------ D64 disk images ------------------------------------
+//A standard 35 track D64: 683 sectors of 256 bytes, the BAM and directory on track 18. The program goes in as
+//one PRG file, laid out the way the 1541 does it (starting at track 17, sector interleave 10).
+define("D64_FILE_INTERLEAVE", 10);
+
+function d64SectorsInTrack($track)
+{
+    if($track <= 17) return 21;
+    if($track <= 24) return 19;
+    if($track <= 30) return 18;
+    return 17;
+}
+
+function d64Offset($track, $sector)
+{
+    $sectors = 0;
+    for($t = 1; $t < $track; $t++) $sectors += d64SectorsInTrack($t);
+    return ($sectors + $sector) * 256;
+}
+
+//A file or disk name as PETSCII, padded with shifted spaces (0xA0) to 16 characters
+function d64Name($text, $given, $what)
+{
+    $bytes = array();
+    foreach(str_split(strtoupper($text)) as $c)
+    {
+        $o = ord($c);
+        if($o < 0x20 || $o > 0x5F || strpos('"*?,:', $c) !== false)
+        {
+            if($given) Error($what." contains '".$c."' which can't be used in a disk name.");
+            continue; //A name worked out from the file name just drops what can't be used
+        }
+        $bytes[] = $o;
+    }
+    if(count($bytes) > 16)
+    {
+        if($given) Error($what." is longer than 16 characters.");
+        $bytes = array_slice($bytes, 0, 16);
+    }
+    return $bytes;
+}
+
+//Take the next free sector the way the 1541 does: step on by the interleave, and if that runs off the end of
+//the track go back to the start less one, then move forward to the first free sector.
+function d64NextSector(&$free, $tracks, &$trackIndex, $track, $sector)
+{
+    while(true)
+    {
+        $count = d64SectorsInTrack($track);
+        if(count($free[$track]) > 0)
+        {
+            $sector += D64_FILE_INTERLEAVE;
+            if($sector >= $count)
+            {
+                $sector -= $count;
+                if($sector != 0) $sector--;
+            }
+            for($i = 0; $i < $count; $i++)
+            {
+                $candidate = ($sector + $i) % $count;
+                if(isset($free[$track][$candidate])) return array($track, $candidate);
+            }
+        }
+        //This track is full, go to the next one
+        $trackIndex++;
+        if($trackIndex >= count($tracks)) Error("The disk is full.");
+        $track = $tracks[$trackIndex];
+    }
+}
+
+//Build the disk image for one PRG file
+function c64BuildD64($data, $fileName, $diskName, $diskId)
+{
+    $image = str_repeat("\0", 683 * 256);
+    //The order tracks are used in for a file that starts next to the directory
+    $tracks = array();
+    for($t = 17; $t >= 1; $t--) $tracks[] = $t;
+    for($t = 19; $t <= 35; $t++) $tracks[] = $t;
+    $free = array();
+    for($t = 1; $t <= 35; $t++)
+    {
+        $free[$t] = array();
+        for($s = 0; $s < d64SectorsInTrack($t); $s++) $free[$t][$s] = true;
+    }
+    unset($free[18][0], $free[18][1]); //The BAM and the first directory sector
+
+    //Find the sectors the file will use
+    $blocks = max(1, (int)ceil(strlen($data) / 254));
+    $trackIndex = 0;
+    $track = $tracks[0];
+    $sector = 0;
+    $chain = array();
+    for($i = 0; $i < $blocks; $i++)
+    {
+        if($i == 0)
+        {
+            //The first sector is the first free one on the first track
+            $sector = min(array_keys($free[$track]));
+        }
+        else
+            list($track, $sector) = d64NextSector($free, $tracks, $trackIndex, $track, $sector);
+        unset($free[$track][$sector]);
+        $chain[] = array($track, $sector);
+    }
+
+    //The file's sectors
+    for($i = 0; $i < $blocks; $i++)
+    {
+        $chunk = substr($data, $i * 254, 254);
+        $offset = d64Offset($chain[$i][0], $chain[$i][1]);
+        if($i < $blocks - 1)
+        {
+            $image[$offset] = chr($chain[$i + 1][0]);
+            $image[$offset + 1] = chr($chain[$i + 1][1]);
+        }
+        else
+        {
+            $image[$offset] = chr(0);
+            $image[$offset + 1] = chr(strlen($chunk) + 1); //Index of the last byte used in this sector
+        }
+        $image = substr_replace($image, $chunk, $offset + 2, strlen($chunk));
+    }
+
+    //The directory sector holds the one file
+    $offset = d64Offset(18, 1);
+    $entry = array(0x00, 0xFF, 0x82, $chain[0][0], $chain[0][1]);
+    $name = array_pad($fileName, 16, 0xA0);
+    $entry = array_merge($entry, $name, array_fill(0, 9, 0), array($blocks & 0xFF, $blocks >> 8));
+    $image = substr_replace($image, implode('', array_map('chr', $entry)), $offset, 32);
+
+    //The BAM
+    $bam = array_fill(0, 256, 0);
+    $bam[0] = 18; $bam[1] = 1; $bam[2] = 0x41; $bam[3] = 0;
+    for($t = 1; $t <= 35; $t++)
+    {
+        $base = 4 * $t;
+        $bam[$base] = count($free[$t]);
+        foreach(array_keys($free[$t]) as $s)
+            $bam[$base + 1 + ($s >> 3)] |= 1 << ($s & 7);
+    }
+    $diskNameBytes = array_pad($diskName, 16, 0xA0);
+    for($i = 0; $i < 16; $i++) $bam[144 + $i] = $diskNameBytes[$i];
+    $bam[160] = 0xA0; $bam[161] = 0xA0;
+    $bam[162] = $diskId[0]; $bam[163] = $diskId[1];
+    $bam[164] = 0xA0; $bam[165] = 0x32; $bam[166] = 0x41; //DOS type 2A
+    for($i = 167; $i <= 170; $i++) $bam[$i] = 0xA0;
+    $image = substr_replace($image, implode('', array_map('chr', $bam)), d64Offset(18, 0), 256);
+    return $image;
+}
+
+//The file name and disk name for -d: -n and -dn if given, otherwise the name of the output file
+function c64DiskNames($parseOptions)
+{
+    $fileGiven = ($parseOptions->spectrumFilename !== WAV_TAPE_NAME_DEFAULT);
+    $fileText = $fileGiven ? $parseOptions->spectrumFilename : pathinfo($parseOptions->outputFilename, PATHINFO_FILENAME);
+    $fileName = d64Name($fileText, $fileGiven, "The file name");
+    if(count($fileName) == 0) $fileName = d64Name("PROGRAM", true, "");
+    if($parseOptions->diskName !== null)
+        $diskName = d64Name($parseOptions->diskName, true, "The disk name");
+    else
+        $diskName = $fileName;
+    return array($fileName, $diskName);
+}
+
+//Write the program as a C64 .PRG file
+function writeC64Prg($basicLines, &$parseOptions)
+{
+    $GLOBALS['c64SawLowercase'] = false;
+    $swapCase = $parseOptions->c64SwapCase;
+    $address = C64_LOAD_ADDRESS;
+    $position = $address;
+    $body = '';
+    $lastNumber = -1;
+    foreach($basicLines as $index => $line)
+    {
+        $line = rtrim($line, " \t\r\n");
+        if($line === '') continue;
+        if(!preg_match('/^\s*(\d+)\s*(.*)$/s', $line, $m))
+            Error("Line ".($index + 1)." doesn't start with a line number: ".$line);
+        $number = (int)$m[1];
+        $where = " (line ".$number.")";
+        if($number > 63999)
+            Error("Line number ".$number." is too big, the C64 allows up to 63999.");
+        if($number <= $lastNumber)
+            Error("Line ".$number." doesn't come after line ".$lastNumber.", C64 line numbers must increase.");
+        //A line with just a number deletes that line on a real C64, so there is nothing to store
+        if(trim($m[2]) === '') continue;
+        $lastNumber = $number;
+        $bytes = c64Crunch($m[2], $swapCase, $where);
+        $next = $position + 4 + count($bytes) + 1;
+        if($next > 0xFFFF) Error("The program is too big for the C64.");
+        $body .= pack('vv', $next, $number).implode('', array_map('chr', $bytes))."\0";
+        $position = $next;
+    }
+    $body .= "\0\0";
+    $position += 2;
+    if($position > C64_BASIC_LIMIT)
+        Warning("The program is ".($position - $address)." bytes, more than the ".(C64_BASIC_LIMIT - $address)." bytes of BASIC memory on a C64.");
+    if($GLOBALS['c64SawLowercase'] && !$swapCase)
+        Warning("Lowercase letters in text become shifted characters, which show as graphics in the C64's start-up character set. Use capitals, or add {swlc} and the -cs option for lowercase text.");
+    $out = ($parseOptions->outputFormat == "RAW") ? $body : pack('v', $address).$body;
+    if($parseOptions->outputD64)
+    {
+        //Put the program on a disk image instead of writing it as a file
+        list($fileName, $diskName) = c64DiskNames($parseOptions);
+        $image = c64BuildD64($out, $fileName, $diskName, array(0x30, 0x30)); //Disk ID 00
+        $parseOptions->outputFilename = changeExtension($parseOptions->outputFilename, "d64");
+        $out = $image;
+    }
+    if(file_put_contents($parseOptions->outputFilename, $out) === false)
+        Error("Unable to write ".$parseOptions->outputFilename);
+    if($parseOptions->verboseMode) echo "Program is ".strlen($out)." bytes".PHP_EOL;
+    echo "Done.".PHP_EOL;
+}
+
+//=================================== WAV output ===================================
+//Turns the finished tape file into a WAV recording that can be played into the machine's EAR socket.
+//Spectrum, Timex: standard speed tape (pilot tone, sync, then two equal pulses per bit).
+//ZX81, Lambda and NF300: ZX81 tape (every bit is a burst of 150us pulses, 4 for a 0 and 9 for a 1, then a 1.3ms gap).
+//ZX80: the same pulses, but with no file name.
+define("WAV_LEAD_SILENCE", 1.0);       //Seconds of silence before the first Spectrum block
+define("WAV_BLOCK_PAUSE", 1.0);        //Seconds of silence after each Spectrum block
+define("WAV_ZX81_LEAD_SILENCE", 2.0);  //The ZX81 ROM leaves about 5 seconds, a loader doesn't need that much
+define("WAV_END_SILENCE", 1.0);        //Seconds of silence at the end of the recording
+define("WAV_TAPE_NAME_DEFAULT", "out.tap");
+
+function wavHeader($rate, $dataBytes)
+{
+    //8 bit unsigned mono PCM
+    return 'RIFF'.pack('V', 36 + $dataBytes).'WAVE'.'fmt '.pack('VvvVVvv', 16, 1, 1, $rate, $rate, 1, 8).'data'.pack('V', $dataBytes);
+}
+
+function wavOpen($filename, $rate, $invert)
+{
+    $handle = @fopen($filename, 'wb');
+    if($handle === false) Error("Unable to open WAV file ".$filename);
+    fwrite($handle, wavHeader($rate, 0)); //The sizes are filled in when the file is closed
+    return array('fh'=>$handle, 'rate'=>$rate, 'samples'=>0, 'time'=>0.0, 'buffer'=>'',
+                 'high'=>$invert ? 0x00 : 0xFF, 'low'=>$invert ? 0xFF : 0x00, 'mid'=>0x80);
+}
+
+//Hold a level for a number of seconds. Positions are worked out from the total time so rounding never builds up.
+function wavLevel(&$w, $seconds, $value)
+{
+    $w['time'] += $seconds;
+    $end = (int)round($w['time'] * $w['rate']);
+    $count = $end - $w['samples'];
+    if($count > 0)
+    {
+        $w['buffer'] .= str_repeat(chr($value), $count);
+        $w['samples'] = $end;
+        if(strlen($w['buffer']) > 65536) { fwrite($w['fh'], $w['buffer']); $w['buffer'] = ''; }
+    }
+}
+
+function wavClose(&$w)
+{
+    fwrite($w['fh'], $w['buffer']);
+    fseek($w['fh'], 0);
+    fwrite($w['fh'], wavHeader($w['rate'], $w['samples']));
+    fclose($w['fh']);
+}
+
+//One block of a Spectrum TAP file (flag, data and checksum)
+function wavSpectrumBlock(&$w, $block)
+{
+    $level = true;
+    $pulse = function($tStates) use (&$w, &$level) {
+        wavLevel($w, $tStates / 3500000, $level ? $w['high'] : $w['low']);
+        $level = !$level;
+    };
+    //Header blocks (flag 0) get a longer pilot tone than data blocks
+    $pilotPulses = (ord($block[0]) < 0x80) ? 8063 : 3223;
+    for($i = 0; $i < $pilotPulses; $i++) $pulse(2168);
+    $pulse(667);
+    $pulse(735);
+    for($i = 0; $i < strlen($block); $i++)
+    {
+        $byte = ord($block[$i]);
+        for($bit = 7; $bit >= 0; $bit--)
+        {
+            $length = (($byte >> $bit) & 1) ? 1710 : 855;
+            $pulse($length);
+            $pulse($length);
+        }
+    }
+    //One last pulse the other way round so the loader sees the end of the final bit, then silence
+    wavLevel($w, 0.001, $level ? $w['high'] : $w['low']);
+    wavLevel($w, WAV_BLOCK_PAUSE - 0.001, $w['mid']);
+}
+
+//One byte of ZX81 tape, most significant bit first
+function wavZX81Byte(&$w, $byte)
+{
+    for($bit = 7; $bit >= 0; $bit--)
+    {
+        $pulses = (($byte >> $bit) & 1) ? 9 : 4;
+        for($i = 0; $i < $pulses; $i++)
+        {
+            wavLevel($w, 0.00015, $w['high']);
+            wavLevel($w, 0.00015, $w['low']);
+        }
+        wavLevel($w, 0.0013, $w['mid']);
+    }
+}
+
+//The name recorded before a ZX81 program, taken from -n or else the output file name
+function wavZX81Name($parseOptions, $sinclairBasic)
+{
+    $given = ($parseOptions->spectrumFilename !== WAV_TAPE_NAME_DEFAULT);
+    $text = $given ? $parseOptions->spectrumFilename : pathinfo($parseOptions->outputFilename, PATHINFO_FILENAME);
+    $codes = array();
+    foreach(str_split(strtoupper($text)) as $c)
+    {
+        //Only real characters (codes below 64) can be part of a name, not keywords
+        if(array_key_exists($c, $sinclairBasic) && $sinclairBasic[$c] < 64) $codes[] = $sinclairBasic[$c];
+        elseif($given) Error("The tape name contains '".$c."' which the ZX81 can't store.");
+    }
+    if(count($codes) == 0) $codes[] = $sinclairBasic["A"];
+    $codes = array_slice($codes, 0, 127);
+    $codes[count($codes) - 1] |= 0x80; //The last character of the name has bit 7 set
+    return $codes;
+}
+
+//Replace the tape file that has just been written with a WAV recording of it
+function writeWavFile(&$parseOptions, $sinclairBasic)
+{
+    $source = $parseOptions->outputFilename;
+    $data = file_get_contents($source);
+    if($data === false) Error("Unable to read ".$source." to make the WAV file.");
+    $wavName = changeExtension($source, "wav");
+    unlink($source);
+    $w = wavOpen($wavName, $parseOptions->wavRate, $parseOptions->wavInvert);
+    if($parseOptions->outputFormat == "TAP")
+    {
+        wavLevel($w, WAV_LEAD_SILENCE, $w['mid']);
+        $pos = 0;
+        $length = strlen($data);
+        while($pos < $length)
+        {
+            if($pos + 2 > $length) Error("The TAP file is damaged.");
+            $blockLength = ord($data[$pos]) | (ord($data[$pos + 1]) << 8);
+            $block = substr($data, $pos + 2, $blockLength);
+            if(strlen($block) != $blockLength || $blockLength < 2) Error("The TAP file is damaged.");
+            wavSpectrumBlock($w, $block);
+            $pos += 2 + $blockLength;
+        }
+    }
+    else
+    {
+        //ZX81 style: silence, the name, then the file exactly as a .P file holds it.
+        //The ZX80 uses the same pulses but its files have no name, just the data from address 16384 on.
+        wavLevel($w, WAV_ZX81_LEAD_SILENCE, $w['mid']);
+        if($parseOptions->outputFormat != "O80")
+        {
+            foreach(wavZX81Name($parseOptions, $sinclairBasic) as $byte) wavZX81Byte($w, $byte);
+        }
+        for($i = 0; $i < strlen($data); $i++) wavZX81Byte($w, ord($data[$i]));
+    }
+    wavLevel($w, WAV_END_SILENCE, $w['mid']);
+    $seconds = $w['samples'] / $w['rate'];
+    wavClose($w);
+    $parseOptions->outputFilename = $wavName;
+    if($parseOptions->verboseMode) echo "WAV file is ".round($seconds, 1)." seconds long at ".$parseOptions->wavRate." Hz".PHP_EOL;
+}
+
+//=================================== Prefilled variables (VARS) ===================================
+//Used by the #!basic-vars: #!basic-dim: and #!var-alias: preprocessor commands.
+
+//Split a list of entries on the ¦ separator (UTF-8 or single byte Latin-1 versions)
+function varsSplit($text)
+{
+    if(strpos($text, "\xC2\xA6") !== false) return explode("\xC2\xA6", $text);
+    return explode("\xA6", $text);
+}
+
+//Split the contents of a #!basic-array: entry on commas. Commas inside "quotes" are kept and the quotes removed,
+//items that aren't quoted have spaces trimmed from both ends.
+function varsSplitItems($text)
+{
+    $items = array();
+    $current = '';
+    $quoted = false;
+    $inQuotes = false;
+    for($i = 0; $i < strlen($text); $i++)
+    {
+        $c = $text[$i];
+        if($c == '"' && (!$inQuotes && trim($current) === '' || $inQuotes))
+        {
+            if(!$inQuotes) { $inQuotes = true; $quoted = true; $current = ''; }
+            else $inQuotes = false;
+            continue;
+        }
+        if($c == ',' && !$inQuotes)
+        {
+            $items[] = $quoted ? $current : trim($current);
+            $current = '';
+            $quoted = false;
+            continue;
+        }
+        //Only spaces may follow a closing quote
+        if($quoted && !$inQuotes)
+        {
+            if($c == ' ') continue;
+            Error("Unexpected text after a closing quote in array values: ".$text);
+        }
+        $current .= $c;
+    }
+    if($inQuotes) Error("Missing closing quote in array values: ".$text);
+    $items[] = $quoted ? $current : trim($current);
+    return $items;
+}
+
+//Convert text into the machine's character codes
+function varsTextBytes($text, $sinclairBasic, $what)
+{
+    $bytes = array();
+    for($i = 0; $i < strlen($text); $i++)
+    {
+        $c = $text[$i];
+        if(array_key_exists($c, $sinclairBasic)) $bytes[] = $sinclairBasic[$c];
+        elseif(array_key_exists(strtoupper($c), $sinclairBasic)) $bytes[] = $sinclairBasic[strtoupper($c)];
+        else Error($what." contains ".(ord($c) > 126 ? sprintf("the non-ASCII byte 0x%02X", ord($c)) : "the character '".$c."'")." which can't be stored for this machine.");
+    }
+    return $bytes;
+}
+
+//The low five bits of a variable's name byte (A=1 ... Z=26)
+function varsLetterCode($letter, $parseOptions, $sinclairBasic)
+{
+    $letter = strtoupper($letter);
+    if($parseOptions->subMachine == "SPECTRUM") return ord($letter) & 0x1F;
+    return $sinclairBasic[$letter] - 37; //ZX81 character set, A is 38
+}
+
+//Name bytes of a numeric variable with a name longer than one character
+function varsLongNameBytes($name, $parseOptions, $sinclairBasic)
+{
+    $bytes = array();
+    $count = strlen($name);
+    for($i = 0; $i < $count; $i++)
+    {
+        if($i == 0)
+            $b = 0xA0 | varsLetterCode($name[$i], $parseOptions, $sinclairBasic);
+        elseif($parseOptions->subMachine == "SPECTRUM")
+            $b = ord(strtolower($name[$i]));
+        else
+            $b = $sinclairBasic[strtoupper($name[$i])];
+        if($i == $count - 1) $b |= 0x80; //The last character has bit 7 set
+        $bytes[] = $b;
+    }
+    return $bytes;
+}
+
+//The five bytes stored for a number in a variable
+function varsNumberBytes($value, $subMachine)
+{
+    $bytes = array_slice(frexp($value, $subMachine), 1); //Drop the CHR$ 14 marker used inside program lines
+    $isInteger = ($value == (int)$value && $value >= -65535 && $value <= 65535 && $subMachine != "ZX81");
+    //frexp() works on the absolute value, so set the sign bit of floating point numbers here
+    if($value < 0 && !$isInteger) $bytes[1] |= 0x80;
+    return $bytes;
+}
+
+//The ZX80 stores integers as two bytes, low byte first
+function varsZX80Int($value, $what)
+{
+    $number = (float)$value;
+    if($number != floor($number))
+        Error($what." must be a whole number, the ZX80 only has integers.");
+    if($number < -32768 || $number > 32767)
+        Error($what." must be from -32768 to 32767.");
+    $unsigned = ((int)$number) & 0xFFFF;
+    return array($unsigned & 0xFF, $unsigned >> 8);
+}
+
+//The reduced letter held in the low five bits of a ZX80 variable's name byte
+function varsZX80LetterCode($letter, $sinclairBasic)
+{
+    $code = $sinclairBasic[strtoupper($letter)];
+    return ZX80_LETTER_MASK ? ($code & 0x1F) : ($code - 37);
+}
+
+//Name bytes of a ZX80 integer variable with a long name
+function varsZX80LongNameBytes($name, $sinclairBasic)
+{
+    $bytes = array();
+    $count = strlen($name);
+    for($i = 0; $i < $count; $i++)
+    {
+        if($i == 0)
+            $b = 0x40 | varsZX80LetterCode($name[$i], $sinclairBasic);
+        else
+            $b = $sinclairBasic[strtoupper($name[$i])];
+        if($i == $count - 1) $b |= 0x80; //The last character is inverted
+        $bytes[] = $b;
+    }
+    return $bytes;
+}
+
+//A ZX80 array of integers. DIM A(N) has N+1 elements, numbered from 0, and N can be at most 255.
+function varsZX80Array($spec, $key, $name, $isString, $value, $dimText, $where, $sinclairBasic)
+{
+    if($isString)
+        Error("The ZX80 has no string arrays, use #!basic-vars:A\$=text to make a string variable".$where);
+    if(strlen($name) > 1)
+        Error("Array name ".$key." must be a single letter".$where);
+    $values = array();
+    if($spec['kind'] == 'array')
+    {
+        foreach(varsSplitItems($value) as $item)
+        {
+            if(!is_numeric($item) || !is_finite((float)$item))
+                Error("Array ".$key." needs numeric values, found '".$item."'".$where);
+            $values[] = varsZX80Int($item, "Array ".$key." value".$where);
+        }
+        $sizeText = $dimText;
+    }
+    else
+        $sizeText = $value;
+    if($sizeText === null)
+    {
+        //Only #!basic-array: can leave the size out, it holds as many values as were given
+        $highest = count($values) - 1;
+    }
+    else
+    {
+        if(!ctype_digit(trim($sizeText)))
+            Error("The ZX80 only has one dimensional arrays, the size of ".$key." must be one whole number".$where);
+        $highest = (int)trim($sizeText);
+    }
+    if($highest < 0 || $highest > 255)
+        Error("ZX80 arrays are DIM ".$key."(0 to 255) in size".$where);
+    if(count($values) > $highest + 1)
+        Error("Array ".$key." has ".count($values)." values but only room for ".($highest + 1).$where);
+    $entry = array(0xA0 | varsZX80LetterCode($name, $sinclairBasic), $highest);
+    for($i = 0; $i <= $highest; $i++)
+    {
+        $element = isset($values[$i]) ? $values[$i] : array(0, 0);
+        $entry[] = $element[0];
+        $entry[] = $element[1];
+    }
+    return $entry;
+}
+
+//Build the bytes of the whole variables area from the #!basic-vars: and #!basic-dim: entries
+function buildVarsArea($specs, $aliases, $parseOptions, $sinclairBasic)
+{
+    $sub = $parseOptions->subMachine;
+    if($parseOptions->machineType == "NEXT")
+        Warning("NEXT support is unfinished (it still uses the ZX81 character tables), so check the variables it creates.");
+    $vars = array();
+    $seen = array();
+    foreach($specs as $spec)
+    {
+        $where = " (line ".$spec['line'].")";
+        $dimText = null;
+        if($spec['kind'] == 'array')
+        {
+            //Arrays can have their sizes after the name: A(2,3)=1,2,3,4,5,6
+            if(!preg_match('/^([A-Za-z][A-Za-z0-9]*)(\$?)\s*(?:\(([^)]*)\))?\s*=(.*)$/s', $spec['text'], $m))
+                Error("Bad array definition '".$spec['text']."'".$where." - use NAME=v1,v2,v3 or NAME(sizes)=v1,v2,v3.");
+            if(trim($m[3]) !== '') $dimText = $m[3];
+            $value = $m[4];
+        }
+        else
+        {
+            if(!preg_match('/^([A-Za-z][A-Za-z0-9]*)(\$?)\s*=(.*)$/s', $spec['text'], $m))
+                Error("Bad variable definition '".$spec['text']."'".$where." - use NAME=value or NAME\$=text.");
+            $value = $m[3];
+        }
+        $key = strtoupper($m[1]).$m[2];
+        //Variables can be given using an alias name
+        if(isset($aliases[$key])) $key = $aliases[$key];
+        $isString = (substr($key, -1) === '$');
+        $name = rtrim($key, '$');
+        if(isset($seen[$key]))
+            Error("Variable ".$key." is defined more than once".$where);
+        $seen[$key] = true;
+
+        if($spec['kind'] == 'var')
+        {
+            if($isString)
+            {
+                if(strlen($name) > 1)
+                    Error("String variable name ".$key." must be a single letter".$where);
+                //Quotes can be used to keep leading or trailing spaces
+                if(strlen($value) >= 2 && $value[0] == '"' && substr($value, -1) == '"') $value = substr($value, 1, -1);
+                $chars = varsTextBytes($value, $sinclairBasic, "String variable ".$key.$where);
+                $length = count($chars);
+                if($length > 0xFFFF) Error("String variable ".$key." is too long".$where);
+                if($sub == "ZX80")
+                {
+                    //ZX80 strings are the text followed by an end marker of 1 (the quote character), so they can't hold quotes
+                    if(in_array(1, $chars, true))
+                        Error("ZX80 string variable ".$key." can't contain a quote mark".$where);
+                    $entry = array_merge(array(0x80 | varsZX80LetterCode($name, $sinclairBasic)), $chars, array(0x01));
+                }
+                else
+                    $entry = array_merge(array(0x40 | varsLetterCode($name, $parseOptions, $sinclairBasic), $length & 0xFF, $length >> 8), $chars);
+            }
+            else
+            {
+                $value = trim($value);
+                if(!is_numeric($value) || !is_finite((float)$value))
+                    Error("Variable ".$key." needs a numeric value".$where);
+                if($sub == "ZX80")
+                {
+                    $number = varsZX80Int($value, "Variable ".$key.$where);
+                    if(strlen($name) == 1)
+                        $entry = array_merge(array(0x60 | varsZX80LetterCode($name, $sinclairBasic)), $number);
+                    else
+                        $entry = array_merge(varsZX80LongNameBytes($name, $sinclairBasic), $number);
+                }
+                else
+                {
+                    $number = varsNumberBytes((float)$value, $sub);
+                    if(strlen($name) == 1)
+                        $entry = array_merge(array(0x60 | varsLetterCode($name, $parseOptions, $sinclairBasic)), $number);
+                    else
+                        $entry = array_merge(varsLongNameBytes($name, $parseOptions, $sinclairBasic), $number);
+                }
+            }
+        }
+        elseif($sub == "ZX80")
+        {
+            $entry = varsZX80Array($spec, $key, $name, $isString, $value, $dimText, $where, $sinclairBasic);
+        }
+        else
+        {
+            //Arrays. DIM A$(20) is a character array with one dimension, DIM A$(5,10) is 5 strings of 10 characters
+            if(strlen($name) > 1)
+                Error("Array name ".$key." must be a single letter".$where);
+            $fill = ($isString && $sub == "SPECTRUM") ? 0x20 : 0x00; //Character arrays start as spaces, numeric arrays as zero
+            $dims = array();
+            $dimSource = ($spec['kind'] == 'dim') ? $value : $dimText;
+            if($dimSource !== null)
+            {
+                foreach(explode(',', $dimSource) as $d)
+                {
+                    $d = trim($d);
+                    if(!ctype_digit($d) || (int)$d < 1 || (int)$d > 0xFFFF)
+                        Error("Bad array size '".$d."' for ".$key.$where." - sizes must be whole numbers from 1 to 65535.");
+                    $dims[] = (int)$d;
+                }
+            }
+
+            //Work out the values given for #!basic-array:
+            $texts = array();
+            $numbers = array();
+            if($spec['kind'] == 'array')
+            {
+                $items = varsSplitItems($value);
+                if($isString)
+                {
+                    foreach($items as $item)
+                        $texts[] = varsTextBytes($item, $sinclairBasic, "Array ".$key.$where);
+                    if(count($dims) == 0)
+                    {
+                        //A single text is a one dimensional array, several texts are an array of strings as long as the longest
+                        $longest = max(array_map('count', $texts));
+                        $dims = (count($texts) == 1) ? array($longest) : array(count($texts), $longest);
+                        if($longest < 1) Error("Array ".$key." needs at least one character".$where);
+                    }
+                }
+                else
+                {
+                    foreach($items as $item)
+                    {
+                        if(!is_numeric($item) || !is_finite((float)$item))
+                            Error("Array ".$key." needs numeric values, found '".$item."'".$where);
+                        $numbers[] = varsNumberBytes((float)$item, $sub);
+                    }
+                    if(count($dims) == 0) $dims = array(count($numbers));
+                }
+            }
+            if(count($dims) > 255) Error("Too many dimensions for ".$key.$where);
+            $elements = array_product($dims);
+            $elementSize = $isString ? 1 : 5;
+            $length = 1 + 2 * count($dims) + $elements * $elementSize;
+            if($length > 0xFFFF)
+                Error("Array ".$key." is too large to store (maximum 65535 bytes)".$where);
+
+            //Build the contents
+            $data = array();
+            if($spec['kind'] == 'dim')
+            {
+                $data = array_fill(0, $elements * $elementSize, $fill);
+            }
+            elseif($isString)
+            {
+                //The last size is the length of each string
+                $stringLength = end($dims);
+                $stringCount = $elements / $stringLength;
+                if(count($texts) > $stringCount)
+                    Error("Array ".$key." has ".count($texts)." strings but only room for ".$stringCount.$where);
+                for($i = 0; $i < $stringCount; $i++)
+                {
+                    $text = isset($texts[$i]) ? $texts[$i] : array();
+                    if(count($text) > $stringLength)
+                        Error("String ".($i + 1)." of array ".$key." is longer than ".$stringLength." characters".$where);
+                    $data = array_merge($data, $text, array_fill(0, $stringLength - count($text), $fill));
+                }
+            }
+            else
+            {
+                if(count($numbers) > $elements)
+                    Error("Array ".$key." has ".count($numbers)." values but only room for ".$elements.$where);
+                foreach($numbers as $number) $data = array_merge($data, $number);
+                $data = array_merge($data, array_fill(0, ($elements - count($numbers)) * 5, 0));
+            }
+
+            $type = $isString ? 0xC0 : 0x80;
+            $entry = array($type | varsLetterCode($name, $parseOptions, $sinclairBasic), $length & 0xFF, $length >> 8, count($dims));
+            foreach($dims as $d) { $entry[] = $d & 0xFF; $entry[] = $d >> 8; }
+            $entry = array_merge($entry, $data);
+        }
+        $vars = array_merge($vars, $entry);
+    }
+    return $vars;
+}
+
+//Read the entries of a #!var-alias: line into the alias table (LONGNAME=X¦OTHERNAME$=Y$)
+function parseVarAliases($text, &$aliases, $keywords, $lineNumber)
+{
+    foreach(varsSplit($text) as $entry)
+    {
+        $entry = trim($entry);
+        if($entry === '') continue;
+        if(!preg_match('/^([A-Za-z][A-Za-z0-9]*\$?)\s*=\s*([A-Za-z][A-Za-z0-9]*\$?)$/', $entry, $m))
+            Error("Bad alias '".$entry."' (line ".$lineNumber.") - use LONGNAME=X or LONGNAME\$=X\$.");
+        $long = strtoupper($m[1]);
+        $short = strtoupper($m[2]);
+        if((substr($long, -1) === '$') !== (substr($short, -1) === '$'))
+            Error("Alias ".$long." and ".$short." must both be string names or both be numeric names (line ".$lineNumber.").");
+        if(substr($short, -1) === '$' && strlen($short) > 2)
+            Error("String variable names must be a single letter, so ".$short." can't be used (line ".$lineNumber.").");
+        if(array_key_exists($long, $keywords) || array_key_exists($short, $keywords))
+            Error("Alias ".$long."=".$short." uses a BASIC keyword (line ".$lineNumber.").");
+        if(isset($aliases[$long]) && $aliases[$long] !== $short)
+            Error("Alias ".$long." is given two different names (line ".$lineNumber.").");
+        $aliases[$long] = $short;
+    }
+    //An alias can't point at another alias, that would be confusing
+    foreach($aliases as $long => $short)
+    {
+        if(isset($aliases[$short]))
+            Error("Alias ".$long." points at ".$short." which is itself an alias.");
+    }
+    if(count($aliases) != count(array_unique($aliases)))
+        Warning("More than one alias points at the same variable (line ".$lineNumber.").");
+}
+
+//Replace aliased names in one BASIC line. Text inside quotes, REM comments, numbers and keywords are left alone.
+function applyVarAliases($line, $aliases)
+{
+    $out = '';
+    $pos = 0;
+    $length = strlen($line);
+    $pattern = '/\G(?:"(?:[^"]|"")*"?|0[xX][0-9A-Fa-f]+|\d[0-9.]*(?:[eE][+-]?\d+)?|[A-Za-z][A-Za-z0-9]*\$?|.)/s';
+    while($pos < $length && preg_match($pattern, $line, $m, 0, $pos))
+    {
+        $token = $m[0];
+        if(ctype_alpha($token[0]))
+        {
+            $upper = strtoupper($token);
+            if($upper === "REM")
+            {
+                //Everything after REM is a comment
+                $out .= substr($line, $pos);
+                break;
+            }
+            if(isset($aliases[$upper])) $token = $aliases[$upper];
+        }
+        $out .= $token;
+        $pos += strlen($m[0]);
+    }
+    return $out;
+}
+
 function prependPlus3Header($outputFileName,&$parseOptions)
 {
     $fileSize = filesize($outputFileName) + 128; // Final file size wit header
     $inputHandle = fopen($outputFileName, 'r') or die("Unable to open file!");
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
     $header = array();
     $header[]= ord('P'); //+3DOS signature
     $header[]= ord('L');
@@ -436,7 +1430,7 @@ function prependPlus3Header($outputFileName,&$parseOptions)
     $header[]= $fileSize & 0XFF;  // Four bytes for file size
     $header[]= ($fileSize & 0xFF00) >> 8;
     $header[]= ($fileSize & 0xFF0000) >> 16;
-    $header[]= ($fileSize & 0xFF000000) >> 24;  
+    $header[]= ($fileSize & 0xFF000000) >> 24;
     $header[]= 0x00; // Bytes:
     $fileSize -= 128; // Get original size
     $header[]= $fileSize & 0x00FF;  // Two bytes for data size
@@ -444,13 +1438,15 @@ function prependPlus3Header($outputFileName,&$parseOptions)
     //Bytes 18 and 19 Autostart LINE Number (or 8000h..FFFFh if no autostart)
     $header[]= ($parseOptions->autostartLine & 0x00FF);  // Two bytes for data size
     $header[]= ($parseOptions->autostartLine & 0xFF00) >> 8;
-    $header[]= $fileSize & 0x00FF;  // Two bytes for data size
-    $header[]= ($fileSize & 0xFF00) >> 8;
+    //Bytes 20 and 21 hold the size of the program, any variables follow it
+    $progSize = ($parseOptions->programLength >= 0) ? $parseOptions->programLength : $fileSize;
+    $header[]= $progSize & 0x00FF;
+    $header[]= ($progSize & 0xFF00) >> 8;
     while (sizeof($header)<127) $header[]= 0x00; // Fillers
     $checksum = 0;
     for ($i=0;$i<127;$i++)  $checksum+=$header[$i];
     $header[]= $checksum & 0xFF; // Checksum
-    
+
     // Dump header
     for ($i=0;$i<128;$i++) fputs($outputHandle, chr($header[$i]), 1);
 
@@ -466,24 +1462,24 @@ function prependPlus3Header($outputFileName,&$parseOptions)
     fclose($inputHandle);
     fclose($outputHandle);
     unlink($outputFileName);
-    rename("prepend.tmp" ,$outputFileName);
+    rename(PREPEND_TMP ,$outputFileName);
 }
 
 function prependSpectrumTapeHeader(&$parseOptions)
 {
-    
+
     //$fileSize = filesize($parseOptions->outputFilename) + 17; // Final file size with header
     $fileSize = filesize($parseOptions->outputFilename);
     $inputHandle = fopen($parseOptions->outputFilename, 'r') or die("Unable to open file!");
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
 
-    /*Each block is preceeded by a 16bit length value (eg. 0013h for Header blocks), followed by "length" bytes which contain the same 
+    /*Each block is preceeded by a 16bit length value (eg. 0013h for Header blocks), followed by "length" bytes which contain the same
     information as stored on real cassettes (including the leading Blocktype byte, and ending Checksum byte).*/
 
     // This is the file type 0 for BASIC, 1 for BASIC Number array, 2 for BASIC Character array or 3 for binary CODE file or SCREEN$ file
     $header[]= 0x00;
     //Set 10 byte filename to blank default which is chr(20h)
-    while(count($header)<11)$header[]=0x20; 
+    while(count($header)<11)$header[]=0x20;
     //Now copy in the filename, but only the first ten characters
     $StrPtr=0;
     while(($StrPtr < strlen($parseOptions->spectrumFilename)) and ($StrPtr < 9))
@@ -497,13 +1493,14 @@ function prependSpectrumTapeHeader(&$parseOptions)
     //Bytes 13 and 14 Autostart LINE Number (or 8000h..FFFFh if no autostart)
     $header[]= ($parseOptions->autostartLine & 0x00FF);  // Two bytes for data size
     $header[]= ($parseOptions->autostartLine & 0xFF00) >> 8;
-    //Bytes 15 and 16 the size of the PROG area, data after this would be the varaibales table which we don't need to worry about
-    $header[]= ($fileSize & 0x00FF);  // Two bytes for data size
-    $header[]= ($fileSize & 0xFF00) >> 8;
+    //Bytes 15 and 16 the size of the PROG area, data after this is the variables area
+    $progSize = ($parseOptions->programLength >= 0) ? $parseOptions->programLength : $fileSize;
+    $header[]= ($progSize & 0x00FF);  // Two bytes for program size
+    $header[]= ($progSize & 0xFF00) >> 8;
 
     //Checksum (above 18 bytes XORed with each other)
     $checksum = 0;
-    for ($i=1;$i<17;$i++)  
+    for ($i=1;$i<17;$i++)
         $checksum^=$header[$i];
 
     $header[]= ($checksum &= 0xFF); // Checksum
@@ -517,24 +1514,24 @@ function prependSpectrumTapeHeader(&$parseOptions)
     if($parseOptions->outputTZX)
     {
         // Standard Speed Block
-        fputs($outputHandle, chr(0x10)); 
-        fputs($outputHandle, chr(0xE8));  
-        fputs($outputHandle, chr(0x03)); 
-    }  
+        fputs($outputHandle, chr(0x10));
+        fputs($outputHandle, chr(0xE8));
+        fputs($outputHandle, chr(0x03));
+    }
 
     // write (most of) tap bit for data block
     fputs($outputHandle, chr(($fileSize+2) & 0x00FF));
     fputs($outputHandle, chr((($fileSize+2) & 0xFF00) >> 8));
     fputs($outputHandle, chr(0xFF));
-    
-    
+
+
     //Reset checksum
     $checksum=0xFF;
     // Dump original file
     while (!feof($inputHandle))
     {
         $c = fgetc($inputHandle);
-        
+
         //Calculate checksum
         $checksum^=ord($c);
         fputs($outputHandle,$c,1);
@@ -545,19 +1542,24 @@ function prependSpectrumTapeHeader(&$parseOptions)
     fclose($outputHandle);
     unlink($parseOptions->outputFilename);
     //pause to allow temp file to be unlocked
-    echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
-    sleep(1);
-    rename("prepend.tmp" ,$parseOptions->outputFilename);
+    if(PHP_OS_FAMILY === 'Windows')
+    {
+        echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
+        sleep(1);
+    }
+    rename(PREPEND_TMP ,$parseOptions->outputFilename);
     echo "Done." . PHP_EOL;
 }
 
 function prependZX81TapeHeader(&$parseOptions,$sinclairBasic)
 {
     if($parseOptions->verboseMode)echo "Writing ZX81 Header".PHP_EOL;
-        
+
     $fileSize = filesize($parseOptions->outputFilename);
+    //Length of any prefilled variables, they sit before the end marker of the variables area
+    $varsLen = count($parseOptions->VARS);
     $inputHandle = fopen($parseOptions->outputFilename, 'r') or die("Unable to open file!");
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
 
     //Write out the filename
    /*$StrPtr=0;
@@ -579,24 +1581,24 @@ function prependZX81TapeHeader(&$parseOptions,$sinclairBasic)
     //Program start address
     $programStartAddress = 0x407D;
     //Skip 	Version
-    $header[1] = ($parseOptions->firstLineNum & 0x00FF); //E_PPC - Line number of line which has the edit cursor   
+    $header[1] = ($parseOptions->firstLineNum & 0x00FF); //E_PPC - Line number of line which has the edit cursor
     $header[2] = ($parseOptions->firstLineNum & 0xFF00)>>8;// E_PPC  high
     $header[3] = (($fileSize+ $programStartAddress) & 0x00FF);    // Two bytes for data size  // D_FILE   - Address of display file
     $header[4] = (($fileSize+ $programStartAddress) & 0xFF00)>>8; // Two bytes for data size>>8;
-    $header[5] = (($fileSize+ $programStartAddress+1) & 0x00FF);    // DF_CC - Address of print position in display file 
+    $header[5] = (($fileSize+ $programStartAddress+1) & 0x00FF);    // DF_CC - Address of print position in display file
     $header[6] = (($fileSize+ $programStartAddress+1) & 0xFF00)>>8; // DF_CC high
     $header[7] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+1) & 0x00FF);    // VARS - Address of program variables
     $header[8] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+1) & 0xFF00)>>8; // VARS high
     //Skip 	DEST - Address of variable in assignment.
-    $header[11] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0x00FF);   // E_LINE   - Pointer to line edit buffer
-    $header[12] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0xFF00)>>8;// E_LINE high
-    $header[13] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0x00FF);   // CH_ADD   - Address of the next character to be interpreted
-    $header[14] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0xFF00)>>8;
-    //Skip X_PTR	Address of the character preceding the  marker. 
-    $header[17] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0x00FF);   //STKBOT   - Points to the bottom of the calculator stack   
-    $header[18] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0xFF00)>>8;//STKBOT high
-    $header[19] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0x00FF);   // STKEND   - Points to the end of the calculator stack
-    $header[20] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2) & 0xFF00)>>8;//STKEND high
+    $header[11] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0x00FF);   // E_LINE   - Pointer to line edit buffer
+    $header[12] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0xFF00)>>8;// E_LINE high
+    $header[13] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0x00FF);   // CH_ADD   - Address of the next character to be interpreted
+    $header[14] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0xFF00)>>8;
+    //Skip X_PTR	Address of the character preceding the  marker.
+    $header[17] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0x00FF);   //STKBOT   - Points to the bottom of the calculator stack
+    $header[18] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0xFF00)>>8;//STKBOT high
+    $header[19] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0x00FF);   // STKEND   - Points to the end of the calculator stack
+    $header[20] = (($fileSize+ $programStartAddress+$D_FILE_SIZE+2+$varsLen) & 0xFF00)>>8;//STKEND high
     //Skip BERG	Calculator's b register.
     $header[22] = 0x5d;                             // MEM      - Address of area used for calculator's memory (we point this at MEMBOT 0x405D
     $header[23] = 0x40;                             //MEM high
@@ -659,11 +1661,11 @@ function prependZX81TapeHeader(&$parseOptions,$sinclairBasic)
                     fputs($outputHandle,chr(0x00), 1);
             }
         }
-        
+
         fputs($outputHandle,chr(0x76), 1);
     }
-    //Add termination byte
-    
+    //Add any prefilled variables then the termination byte
+    foreach($parseOptions->VARS as $varsByte) fputs($outputHandle,chr($varsByte), 1);
     fputs($outputHandle,chr(0x80), 1);
 
 
@@ -671,9 +1673,12 @@ function prependZX81TapeHeader(&$parseOptions,$sinclairBasic)
     fclose($outputHandle);
     unlink($parseOptions->outputFilename);
     //pause to allow temp file to be unlocked
-    echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
-    sleep(1);
-    rename("prepend.tmp" ,$parseOptions->outputFilename);
+    if(PHP_OS_FAMILY === 'Windows')
+    {
+        echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
+        sleep(1);
+    }
+    rename(PREPEND_TMP ,$parseOptions->outputFilename);
     echo "Done." . PHP_EOL;
 }
 
@@ -683,7 +1688,7 @@ function prependZX80TapeHeader(&$parseOptions,$sinclairBasic)
 
     $fileSize = filesize($parseOptions->outputFilename);
     $inputHandle = fopen($parseOptions->outputFilename, 'r') or die("Unable to open file!");
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
 
     //Write out the filename
     /*$StrPtr=0;
@@ -712,16 +1717,21 @@ function prependZX80TapeHeader(&$parseOptions,$sinclairBasic)
     $header[3] = 0xFF;
     $header[6] = ($parseOptions->firstLineNum & 0x00FF); //Address 16390 - 1 word - statement number of > Cursor
     $header[7] = ($parseOptions->firstLineNum & 0xFF00)>>8;
-    $header[8] = (($fileSize+ $programStartAddress) & 0x00FF);   //Address 16392 - 1 word - VARS
-    $header[9] = (($fileSize+ $programStartAddress) & 0xFF00)>>8;
-    $header[10] = $header[8]+1; //Address 16394 - 1 word - E-LINE - Space assigned for input or edit lines, cleared after use
-    $header[11] = $header[9];
-    $header[4] =  $header[10] +1; //Address 16388 - 1 word - position in RAM of K or L cursor last line
-    $header[5] = $header[11] ;
-    $header[12] = $header[10]+2; //Address 16396 - 1 word - D-LINE - Always contains 25 newline characters, first and last bytes are 0x76, in between are 24 lines 0 - 32 characters each
-    $header[13] = $header[11];
-    $header[14] = $header[12]+1; //Address 16398 - 1 Word - DF-EA - points to start of the lower part of the screen this is between D-LINE and DF-END
-    $header[15] = $header[13];
+    //Length of any prefilled variables, they sit before the end marker of the variables area
+    $varsLen = count($parseOptions->VARS);
+    $varsAddress = $programStartAddress + $fileSize;
+    $eLineAddress = $varsAddress + $varsLen + 1; //The address after the 0x80 end marker
+    $dFileAddress = $eLineAddress + 2; //Two past E-LINE, as in the original layout
+    $header[8] = $varsAddress & 0x00FF;   //Address 16392 - 1 word - VARS
+    $header[9] = ($varsAddress & 0xFF00)>>8;
+    $header[10] = $eLineAddress & 0x00FF; //Address 16394 - 1 word - E-LINE - Space assigned for input or edit lines, cleared after use
+    $header[11] = ($eLineAddress & 0xFF00)>>8;
+    $header[4] = ($eLineAddress + 1) & 0x00FF; //Address 16388 - 1 word - position in RAM of K or L cursor last line
+    $header[5] = (($eLineAddress + 1) & 0xFF00)>>8;
+    $header[12] = $dFileAddress & 0x00FF; //Address 16396 - 1 word - D-LINE - Always contains 25 newline characters, first and last bytes are 0x76, in between are 24 lines 0 - 32
+    $header[13] = ($dFileAddress & 0xFF00)>>8;
+    $header[14] = ($dFileAddress + 1) & 0x00FF; //Address 16398 - 1 Word - DF-EA - points to start of the lower part of the screen this is between D-LINE and DF-END
+    $header[15] = (($dFileAddress + 1) & 0xFF00)>>8;
     $header[16] = $header[14]; //Address 16400 - 1 Word - DF-END - points to end of display file
     $header[17] = $header[15];
     $header[18] = 0x02; //Address 16402 - 1 Byte - Number of lines in lower half of screen
@@ -744,8 +1754,8 @@ function prependZX80TapeHeader(&$parseOptions,$sinclairBasic)
     $header[35] = 0x00;
     $header[36] = 0x21;  //Address 16420 - 1 Byte - position of next line character to be written to screen
     $header[37] = 0x17; //Address 16421 - 1 Byte - Position of current line on screen
-    $header[38] = $header[10]+1; //Address 16422 - 1 Word - Address of character after closing bracket of PEEK or newline after POKE statement
-    $header[39] = $header[11];
+    $header[38] = $header[4]; //Address 16422 - 1 Word - Address of character after closing bracket of PEEK or newline after POKE statement
+    $header[39] = $header[5];
 
 /*SYSVARS begin at 16384
 Program begins at 16424
@@ -781,11 +1791,11 @@ Variables are stored as Integers
             for ($j= 0; $j< 32; $j++)
                 fputs($outputHandle,chr(0x00), 1);
         }
-        
+
         fputs($outputHandle,chr(0x76), 1);
     }*/
-    //Add termination byte
-    
+    //Add any prefilled variables then the termination byte
+    foreach($parseOptions->VARS as $varsByte) fputs($outputHandle,chr($varsByte), 1);
     fputs($outputHandle,chr(0x80), 1);
 
 
@@ -793,19 +1803,24 @@ Variables are stored as Integers
     fclose($outputHandle);
     unlink($parseOptions->outputFilename);
     //pause to allow temp file to be unlocked
-    echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
-    sleep(1);
-    rename("prepend.tmp" ,$parseOptions->outputFilename);
+    if(PHP_OS_FAMILY === 'Windows')
+    {
+        echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
+        sleep(1);
+    }
+    rename(PREPEND_TMP ,$parseOptions->outputFilename);
     echo "Done." . PHP_EOL;
 }
 
 function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
 {
     if($parseOptions->verboseMode)echo "Writing LAMBDA Header".PHP_EOL;
-        
+
     $fileSize = filesize($parseOptions->outputFilename);
+    //Length of any prefilled variables, they sit after the start marker of the variables area
+    $varsLen = count($parseOptions->VARS);
     $inputHandle = fopen($parseOptions->outputFilename, 'r') or die("Unable to open file!");
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
 
 
     //Set D_File size, Lambda always has a full sized D-FILE
@@ -831,16 +1846,16 @@ function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
     $header[8] = (($programStartAddress + $fileSize+ 1) & 0xFF00)>>8;//
     $header[9] = 0x00;//DEST - 16402 - 1 Word
     $header[10] = 0x00;//
-    $header[11] = (($programStartAddress + $fileSize+ 1) & 0x00FF); //E-LINE - 16404 - 1 Word
-    $header[12] = (($programStartAddress + $fileSize+ 1) & 0xFF00)>>8;
-    $header[13] = (($programStartAddress + $fileSize+ 1) & 0x00FF);//CH-ADD - 16406 - 1 Word
-    $header[14] = (($programStartAddress + $fileSize+ 1) & 0xFF00)>>8; //
+    $header[11] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0x00FF); //E-LINE - 16404 - 1 Word
+    $header[12] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0xFF00)>>8;
+    $header[13] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0x00FF);//CH-ADD - 16406 - 1 Word
+    $header[14] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0xFF00)>>8; //
     $header[15] = 0x3B;//X-PTR - 16408 - 1 Word
     $header[16] = 0x40; //
-    $header[17] = (($programStartAddress + $fileSize+ 1) & 0x00FF);//STKBOT - 16410 - 1 Word
-    $header[18] = (($programStartAddress + $fileSize+ 1) & 0xFF00)>>8; //
-    $header[19] = (($programStartAddress + $fileSize+ 1) & 0x00FF);//STKEND - 16412 - 1 Word
-    $header[20] = (($programStartAddress + $fileSize+ 1) & 0xFF00)>>8;//
+    $header[17] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0x00FF);//STKBOT - 16410 - 1 Word
+    $header[18] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0xFF00)>>8; //
+    $header[19] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0x00FF);//STKEND - 16412 - 1 Word
+    $header[20] = (($programStartAddress + $fileSize+ 1 + $varsLen) & 0xFF00)>>8;//
     $header[21] = 0x80;//BERG - 16414 - Byte
     $header[22] = 0x5D;//MEM - 16415 - 1 Word
     $header[23] = 0x40;//
@@ -854,7 +1869,7 @@ function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
     $header[31] = 0x1F; //MARGIN - 16424 - 1 Byte - Number of scanlines before start of display (55=PAL, 31=NTSC)
     //$header[32] = ($parseOptions->firstLineNum & 0x00FF); //E_PPC - 16425 - 1 Word - Line number of line which has the edit cursor
     //$header[33] = ($parseOptions->firstLineNum & 0xFF00)>>8;// E_PPC  high
-    
+
     $header[32] = 0x1E; //E_PPC - 16425 - 1 Word - Line number of line which has the edit cursor
     $header[33] = 0x00;// E_PPC  high
 
@@ -879,7 +1894,7 @@ function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
     //MEMBOT - 16477 - 30 Bytes
     $header[114] = 0x76; //BLINK - 16507 - 1 Word
     $header[115] = 0x43; //BLINK - 16507 - 1 Word
-    
+
     // Dump header
     for ($i=0;$i<116;$i++) fputs($outputHandle, chr($header[$i]), 1);
 
@@ -902,10 +1917,10 @@ function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
             for ($j= 0; $j< 32; $j++)
                 fputs($outputHandle,chr(0x00), 1);
         }
-        
+
         fputs($outputHandle,chr(0x76), 1);
     }
-    
+
     // Now we dump the original file
     while (!feof($inputHandle))
     {
@@ -913,15 +1928,19 @@ function prependLambdaTapeHeader(&$parseOptions,$sinclairBasic)
     }
     //Add start and end markers of empty VARS area
     fputs($outputHandle,chr(0xFF), 1);
+    foreach($parseOptions->VARS as $varsByte) fputs($outputHandle,chr($varsByte), 1);
     fputs($outputHandle,chr(0x80), 1);
 
     fclose($inputHandle);
     fclose($outputHandle);
     unlink($parseOptions->outputFilename);
     //pause to allow temp file to be unlocked
-    echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
-    sleep(1);
-    rename("prepend.tmp" ,$parseOptions->outputFilename);
+    if(PHP_OS_FAMILY === 'Windows')
+    {
+        echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
+        sleep(1);
+    }
+    rename(PREPEND_TMP ,$parseOptions->outputFilename);
     echo "Done." . PHP_EOL;
 }
 
@@ -941,7 +1960,7 @@ function prependTZXHeader(&$parseOptions)
     $header[]= 0x01; // Issue
     $header[]= 0x0D; // Version
     // Start Text block
-    $header[]= 0x30; 
+    $header[]= 0x30;
     $header[]= 0x11;//Length of text block - Alter this to match the section below
     $header[]= ord('C');
     $header[]= ord('R');
@@ -961,13 +1980,13 @@ function prependTZXHeader(&$parseOptions)
     $header[]= ord('C');
     $header[]= ord('O');
     // Standard Speed Block
-    $header[]= 0x10;  
-    $header[]= 0xE8;   //Pause after this block in milliseconds  
-    $header[]= 0x03;        
+    $header[]= 0x10;
+    $header[]= 0xE8;   //Pause after this block in milliseconds
+    $header[]= 0x03;
     //$header[]= $fileSize & 0x00FF;  // Two bytes for data size
     //$header[]= ($fileSize & 0xFF00) >> 8;
-    
-    $outputHandle = fopen("prepend.tmp", "w") or die("Unable to open file!");
+
+    $outputHandle = fopen(PREPEND_TMP, "w") or die("Unable to open file!");
     // Dump header
     for ($i=0;$i<sizeof($header);$i++) fputs($outputHandle, chr($header[$i]), 1);
 
@@ -975,9 +1994,12 @@ function prependTZXHeader(&$parseOptions)
     fclose($outputHandle);
     unlink($parseOptions->outputFilename);
     //pause to allow temp file to be unlocked
-    echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
-    sleep(1);
-    rename("prepend.tmp" ,$parseOptions->outputFilename);
+    if(PHP_OS_FAMILY === 'Windows')
+    {
+        echo "Pausing to allow time for the temp file to unlock." . PHP_EOL;
+        sleep(1);
+    }
+    rename(PREPEND_TMP ,$parseOptions->outputFilename);
 }
 //--------------------------------------------End Add File Headers-----------------------------------------------------
 
@@ -994,11 +2016,10 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->lineEnding = 0x0D;
             if($parseOptions->outputTZX)
             {
-                $tempFilename = pathinfo($parseOptions->outputFilename);
-                $parseOptions->outputFilename = $tempFilename['filename'].'.'."tzx";
+                $parseOptions->outputFilename = changeExtension($parseOptions->outputFilename, "tzx");
             }
             break;
-        
+
         case "PLUS3" :
             initSpectrumArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
@@ -1008,7 +2029,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = "Output";
             $parseOptions->outputFormat = "DOS";
             break;
-        
+
         case "TIMEX" :
             initTimexArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
@@ -1016,11 +2037,10 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->lineEnding = 0x0D;
             if($parseOptions->outputTZX)
             {
-                $tempFilename = pathinfo($parseOptions->outputFilename);
-                $parseOptions->outputFilename = $tempFilename['filename'].'.'."tzx";
+                $parseOptions->outputFilename = changeExtension($parseOptions->outputFilename, "tzx");
             }
             break;
-        
+
         case "LAMBDA1" :
             //LAMBDA1 is the same as LAMBDA2, except 2 has extra keywords for Colour,etc
             initLambdaArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
@@ -1031,7 +2051,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_81;
             break;
-        
+
         case "LAMBDA2" :
             initLambda2Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "ZX81";
@@ -1041,7 +2061,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_81;
             break;
-        
+
         case "NF300" :
             initNF300Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "ZX81";
@@ -1051,7 +2071,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_81;
             break;
-            
+
         case "ZX80" :
             initZX80Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "ZX80";
@@ -1061,7 +2081,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_80;
             break;
-            
+
         case "ZX81" :
             initZX81Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "ZX81";
@@ -1071,7 +2091,21 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_81;
             break;
-            
+
+        case "C64" :
+            initC64Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
+            $parseOptions->subMachine = "C64";
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x00;
+            //-r gives the program without its load address, anything else is a .PRG
+            if($parseOptions->outputFormat == "TAP")
+                $parseOptions->outputFormat = "PRG";
+            elseif($parseOptions->outputFormat != "RAW")
+                Error("The C64 can only make .PRG files, or raw programs with -r.");
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_C64;
+            break;
+
         case "NEXT" :
             initZX81Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
@@ -1083,13 +2117,13 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
         default :
-            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT");
+            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64");
         }
 }
 
 function checkOutputFile(&$parseOptions)
 {
-    $Extension = strrpos($parseOptions->outputFilename,"."); 
+    $Extension = strrpos($parseOptions->outputFilename,".");
     if($Extension===false)
     {
         Warning("Output file name ".$parseOptions->outputFilename." has no extension. Suitable extension being added.");
@@ -1111,6 +2145,9 @@ function checkOutputFile(&$parseOptions)
             case "ZX80" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".O";
                 break;
+            case "C64" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".PRG";
+                break;
             default:
                 Warning("Machine type unknown adding TAP extension");
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
@@ -1131,8 +2168,20 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "P":
-                if($parseOptions->subMachine == "ZX81")
+                if($parseOptions->subMachine != "ZX81")
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "D64":
+                if($parseOptions->machineType !== "C64" || !$parseOptions->outputD64)
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
+                break;
+            case "PRG":
+                if($parseOptions->machineType !== "C64")
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "WAV":
+                if(!$parseOptions->outputWav)
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -w to make a WAV recording.");
                 break;
             case "O":
                 if($parseOptions->machineType !== "ZX80")
@@ -1148,7 +2197,7 @@ function checkOutputFile(&$parseOptions)
 function initSpectrumArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues)
 {
     $keywordArray = array(
-    
+
         "RND"=>165,
         "INKEY$"=>166,
         "PI"=>167,
@@ -1275,7 +2324,7 @@ function initSpectrumArrays(&$keywordArray, &$characterArray, &$controlCodeArray
             "INVERSE"=>20,
             "OVER"=>21,
             "OVRON"=>21,
-            "OVROFF"=>21, 
+            "OVROFF"=>21,
             "AT"=>22,
             "TAB"=>23);
 
@@ -1442,7 +2491,7 @@ function initSpectrumArrays(&$keywordArray, &$characterArray, &$controlCodeArray
 function initTimexArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues)
 {
     //Call Spectrum setup and then replace the few keywords that are different
-    initSpectrumArrays($keywordArray, $characterArray);
+    initSpectrumArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
     unset($characterArray["{"]);
     unset($characterArray["|"]);
     unset($characterArray["}"]);
@@ -1655,9 +2704,9 @@ function initLambdaArrays(&$keywordArray, &$characterArray, &$controlCodeArray, 
         "<>"=>219
     );
     $keywordArray = array(
-        
 
-        
+
+
         "THEN"=>64,
         "TO"=>65,
         "STEP"=>66,
@@ -1944,9 +2993,9 @@ function initZX81Arrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$
         "<>"=>221
     );
     $keywordArray = array(
-        
 
-        
+
+
         "RND"=>64,
         "INKEY$"=>65,
         "PI"=>66,
@@ -2302,7 +3351,7 @@ function initNextArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$
     );
 
     $keywordArray = array(
-    
+
         "DPEEK"=>138,
         "MOD"=>139,
         "UNTIL"=>142,
@@ -2599,6 +3648,12 @@ $parseOptions->zx81Mode = false;
 $parseOptions->outputTapeMode = true;
 $parseOptions->outputRawFileMode = false;
 $parseOptions->outputTZX = false;
+$parseOptions->outputWav = false;
+$parseOptions->wavRate = 44100;
+$parseOptions->wavInvert = false;
+$parseOptions->c64SwapCase = false;
+$parseOptions->outputD64 = false;
+$parseOptions->diskName = null;
 $parseOptions->outputPlus3DOSFileMode = false;
 $parseOptions->useLabels = false;
 $parseOptions->setLabelModeIncrement = 2;
@@ -2613,22 +3668,23 @@ $parseOptions->full_D_FILE = true;
 $parseOptions->D_FILE = array();
 $parseOptions->use_VARS = false;
 $parseOptions->VARS = array();
-if ($_SERVER["REQUEST_METHOD"] == "POST") 
+$parseOptions->varSpecs = array();
+$parseOptions->varAliases = array();
+$parseOptions->programLength = -1;
+if (WEB_MODE)
 {
-    parsePostOptions($_POST, $parseOptions);
+    //Web mode: GET parameters, or POST parameters if the request is a POST
+    if (($_SERVER["REQUEST_METHOD"] ?? '') === "POST")
+        parsePostOptions($parseOptions);
+    else
+        parseURLOptions($parseOptions);
+    webSetup();
 }
 else
 {
-    if(PHP_SAPI === 'cli')
-    {
-        // Check params need at least arg[0] the php file name and arg[1] the input file nmae
-        if (sizeof($argv) < 2) usageHelp();
-        parseCliOptions($argv, 2, $parseOptions);
-    }
-    else{
-    
-        parseURLOptions($parseOptions);
-    }
+    // Check params need at least arg[0] the php file name and arg[1] the input file name
+    if (!isset($argv) || sizeof($argv) < 2) usageHelp();
+    parseCliOptions($argv, 1, $parseOptions);
 }
 
 //Setup the keywords
@@ -2638,17 +3694,45 @@ $sinclairControlCodes = array();
 $sinclairControlValues = array();
 initArrays($sinclairBasicKeywords, $sinclairBasic, $sinclairControlCodes, $sinclairControlValues, $parseOptions);
 checkOutputFile($parseOptions);
+if($parseOptions->outputD64)
+{
+    if($parseOptions->machineType !== "C64")
+        Error("D64 disk images are only available for the C64 (-m C64).");
+    if($parseOptions->outputFormat == "RAW")
+        Error("A disk image needs the program's load address, so it can't be used with -r.");
+    if($parseOptions->outputWav || $parseOptions->outputTZX)
+        Error("Choose one kind of output: D64, WAV or TZX.");
+}
+if($parseOptions->outputWav)
+{
+    if($parseOptions->outputTZX)
+        Error("Choose either TZX (-z) or WAV (-w) output, not both.");
+    switch($parseOptions->outputFormat)
+    {
+        case "TAP":
+        case "P81":
+        case "LAMBDA":
+        case "O80":
+            break;
+        case "PRG":
+            Error("WAV output isn't available for the C64 yet.");
+        default:
+            Error("WAV output needs a tape format, so it can't be used with -r (raw) or the +3DOS and Next disk files. Use -m SPECTRUM for tape.");
+    }
+}
+//Temporary file used when headers are added to the output (the output file name is final by now)
+define("PREPEND_TMP", $parseOptions->outputFilename.".prepend.tmp");
 
 if($parseOptions->verboseMode)echo "Machine Type = ".$parseOptions->machineType." Sub machine type = ".$parseOptions->subMachine.PHP_EOL;
 
 //SaNiTy checks
 
-if($parseOptions->useLabels && ($parseOptions->setLabelModeIncrement < 1) || ($parseOptions->setLabelModeIncrement > 1000))
+if($parseOptions->useLabels && (($parseOptions->setLabelModeIncrement < 1) || ($parseOptions->setLabelModeIncrement > 1000)))
 {
     Error("Label line incr. must be in the range 1 to 1000.");
 }
 
-if((!$parseOptions->autostartLine == 0x8000) && (($parseOptions->autostartLine < 0) || ($parseOptions->autostartLine > 9999)))
+if(($parseOptions->autostartLine != 0x8000) && (($parseOptions->autostartLine < 0) || ($parseOptions->autostartLine > 9999)))
 {
     Error("Autostart line number must be in the range 1 to 9999.");
 }
@@ -2658,9 +3742,12 @@ if($parseOptions->verboseMode)
     echo "Inputfile name is : ".$parseOptions->inputFilename. " ".PHP_EOL;
 if (!file_exists($parseOptions->inputFilename)) Error('File not found');
 
-$basicLines = file($parseOptions->inputFilename, FILE_IGNORE_NEW_LINES);
-//Open input file and add all the lines to $basicLines array
-//$fp = @fopen($parseOptions->inputFilename, 'r'); 
+//Read the input, accepting Windows, Unix and old Mac line endings and an optional UTF-8 BOM
+$rawInput = file_get_contents($parseOptions->inputFilename);
+if($rawInput === false) Error("Unable to read input file");
+$rawInput = preg_replace('/^\xEF\xBB\xBF/', '', $rawInput);
+$basicLines = preg_split('/\r\n|\r|\n/', $rawInput);
+if(count($basicLines) > 0 && end($basicLines) === '') array_pop($basicLines);
 if($parseOptions->verboseMode)echo "Opening file";
 // Add each line to an array
 /*if ($fp) {
@@ -2693,12 +3780,12 @@ if($parseOptions->useLabels) $Linenum=$parseOptions->setLabelsModeStartLineNumbe
 $LabelNumberArray = [];
 foreach ($basicLines as $CurrentLine)
 {
-    
+
     $TempBuffer = [];
     if($parseOptions->verboseMode)echo "Current line number: ",$currentLineNum," Current Linenumber to write: ",$Linenum,PHP_EOL;
-    $Ptr = 0;   
+    $Ptr = 0;
     //Delete all empty lines
-    if (strlen(trim($CurrentLine)) === 0) 
+    if (strlen(trim($CurrentLine)) === 0)
     {
         unset( $basicLines[$currentLineNum] );
         if($parseOptions->verboseMode)echo "Unset: ",$currentLineNum,PHP_EOL;
@@ -2715,7 +3802,7 @@ foreach ($basicLines as $CurrentLine)
         if($parseOptions->verboseMode)echo "Split line detected. next line unset: ",$currentLineNum,PHP_EOL;
     }
 
-    //Walk the line skipping empty spaces 
+    //Walk the line skipping empty spaces
     while(ctype_space($CurrentLine[$Ptr])) $Ptr++;
     switch ($CurrentLine[$Ptr])
     {
@@ -2737,29 +3824,29 @@ foreach ($basicLines as $CurrentLine)
             }
             //If a number and not using labels we are done with processing this line
             else break;
-        case "#": 
+        case "#":
             //Delete lines starting with # as they are shell comments
             if($CurrentLine[$Ptr+1] == "!")
             {
                 //If a line starts with '#!', it is a special comment that can define additional properties for the P-File generation.
 
                 //If you don't use any '#!' in your BASIC program, a P-File is created that contains the BASIC program, but an empty DFILE (blank screen). When you load the P-File, it is loaded but not started.
-                
+
                 //To make the program automatically start, you need to add a special comment like:
-                
+
                 #!basic-start:100
-                
+
                 //which will start the BASIC program at line 100 after loading.
-                
+
                 //With lines like:
-                
+
                 //#!dfile:
                 //#!dfile:   HELLO
                 //#!dfile:   WORLD
-                
+
                 //you would create a DFILE with the text "HELLO" "WORLD" spanning over two lines, starting at the second line and the third column. You can omit the trailing (unused) DFILE lines. When converting, they are appended automatically.
                 //By default, an expanded DFILE is created. If you want to use a collapsed DFILE, you can add:
-                
+
                 //#!dfile-collapsed:
 
                 //It is also possible to write code that only appears for a certain target
@@ -2788,7 +3875,9 @@ foreach ($basicLines as $CurrentLine)
 
                 //These comments are not nestable
 
-                //TO TO
+                //Prefilled variables. The variables are stored in the file's variable area, so the BASIC program
+                //doesn't need lines to create them (which saves memory). Separate entries with ¦ or use several lines.
+
                 //#!basic-vars:A=23¦FATCAT=12¦A$=WHAT a Lovely DAY
 
                 //or
@@ -2796,12 +3885,56 @@ foreach ($basicLines as $CurrentLine)
                 //#!basic-vars:A=23
                 //#!basic-vars:FATCAT=12
 
-                //#!basic-dim:A$=20¦B$=4
+                //Numeric variables can have long names. String values are kept exactly as written (spaces included),
+                //put the text in quotes if it needs leading or trailing spaces: A$="  HI  "
 
-                //Builds an array of variables to store in VARS to reduce the number of basic lines needed
+                //#!basic-dim:A$=20¦B$=4,10¦C=100¦D=3,4
+
+                //Creates arrays like DIM A$(20), DIM B$(4,10), DIM C(100) and DIM D(3,4). Character arrays start filled
+                //with spaces and numeric arrays with zero. Array names must be a single letter.
+
+                //#!basic-array:A=1,2,3¦B$=ab,cd,ef¦C(2,3)=1,2,3,4,5,6¦D$(3,5)=hi,there
+
+                //Creates arrays that already hold values. A=1,2,3 is DIM A(3) holding 1, 2 and 3. A single text (E$=HELLO)
+                //makes a one dimensional character array, several texts make an array of strings as long as the longest.
+                //Put the sizes after the name, like C(2,3), to choose them (the last size of a string array is the length
+                //of each string). Numbers fill the array row by row, anything not given stays zero (or spaces for text),
+                //and giving too many values is an error. Items are separated by commas, put an item in "quotes" if it
+                //contains a comma or needs leading or trailing spaces.
+
+                //On the Spectrum family the variables are saved with the program and kept when it auto-starts
+                //(see #!basic-start), but a RUN or CLEAR in the program will wipe them.
+
+                //The ZX80 only has whole number variables (-32768 to 32767), string variables A$ to Z$ and one dimensional
+                //numeric arrays that start from element 0, so DIM A(10) holds 11 values and 255 is the largest size.
+                //#!basic-vars:COUNT=5¦A$=HELLO and #!basic-array:A=1,2,3 or #!basic-dim:A=10 work, but not string arrays,
+                //fractions, or arrays with more than one dimension.
+
+                //Commodore 64 (-m C64) makes a .PRG file with BASIC V2 tokens (use -r for the program without its load address).
+                //Keywords can be in any case, and ? means PRINT. Put control codes in {braces} inside quotes, REM or DATA:
+                //{clr} {home} {red} {down} {rvon} and so on (the names VICE's petcat uses), {$93} or {147} for any code,
+                //{3 down} or {down*3} to repeat one, {pi} for the pi symbol. Capital letters in text are the unshifted
+                //letters that show as capitals when the C64 starts up. Use {swlc} and the -cs option if you want lowercase
+                //text the way petcat writes it. Line numbers must go up (to 63999). #!basic-vars: #!basic-dim: and
+                //#!basic-array: aren't available (variables aren't stored in the file) and #!basic-start does nothing,
+                //type RUN. #!var-alias: is handy here: only the first two characters of a name count, and the C64 splits
+                //keywords hidden in names (TOTAL is read as TO and TAL), so write SCORE=S and use SCORE in the program.
+                //Like the real C64, text after DATA is left alone until the next colon, even after a quoted string.
+
+                //-d makes a .D64 disk image (35 tracks) holding the program as one PRG file, laid out the way the 1541 does it.
+                //The file is named by -n, or else by the output file name, and the disk by -dn (up to 16 characters each,
+                //no quotes, commas, colons, * or ?). Names are stored as capitals and the disk ID is 00.
+
+                //#!var-alias:SCORE=S¦LIVES=L¦NAME$=N$
+
+                //Lets the BASIC use readable names that are swapped for the short ones when converting. Only whole names
+                //are replaced, never text inside quotes or REM comments, and keywords can't be used. Names must be
+                //separated from other letters and digits by a space or symbol, so write FOR I=1 TO SCORE. The short
+                //names can also be used in #!basic-vars: and #!basic-dim: and the long names are accepted there too.
+
                 $Ptr=strpos($CurrentLine,":");
                 $TempBuffer=strtoupper(substr($CurrentLine,2,$Ptr-2));
-                
+
                 if($parseOptions->verboseMode)echo "Found PreProcessor token ".$TempBuffer." in Line No. ".$currentLineNum.PHP_EOL;
                 switch($TempBuffer)
                 {
@@ -2810,7 +3943,7 @@ foreach ($basicLines as $CurrentLine)
                         {
 
                             if($parseOptions->autostartLine != 0x8000)
-                            { 
+                            {
                                 Warning("AutoStart line set by parameters, about to be overridden in Line no".$currentLineNum);
                             }
                             if($parseOptions->useLabels)
@@ -2828,166 +3961,23 @@ foreach ($basicLines as $CurrentLine)
                         }
                         break;
                     case "BASIC-VARS":
-                        if($unSetLines==false)
-                        {
-
-                            $parseOptions->use_VARS = true;
-                            //Get list of variables
-                            $VariableList=explode("¦",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
-                            //For each variable
-                            foreach ( $VariableList AS $Variable )
-                            {
-                                
-                        //TO DO
-                                $TempPos = strpos($Variable,"=");
-                                //Does the part before the equals sign end in a $ sign
-                                if($Variable[$TempPos-1] == "$")
-                                {
-                                    //If yes is the part before the $ sign a letter and is it only one char long
-                                    $variableName = strtok($Variable, '$');
-                                    if(strlen($variableName)>1)
-                                        Error("String variable name ".$variableName." longer than one character");
-                                    if(isalpha($variableName))
-                                    {
-                                        //If yes 
-                                            // get character set value of letter AND it with 0x40 add to VARS array
-                                            
-                                            $parseOptions->VARS[] = (($sinclairBasic[$variableName]) & 0x40);
-                                            //Get length of string add to VARS, less significant byte first
-                                            $tempString = substr($Variable, $TempPos + 1);
-                                            $tempLength = strlen($tempString);
-                                            $parseOptions->VARS[] = $tempLength & 0x00FF;
-                                            $parseOptions->VARS[] = ($tempLength & 0xFF00)>>8;
-                                            //Convert each character and add to VARS array
-                                            foreach($tempString as $char)
-                                            {   
-                                                $parseOptions->VARS[] = $sinclairBasic[$char];
-                                            }
-
-                                    }
-                                    //If no 
-                                        // give error, not a char
-                                    else
-                                        Error("String variable name ".$variableName." is not an alphabetic character");
-                                } 
-                                //If not a $ is it 1 charcter long
-                                else if ($TempPos=1)
-                                {
-                                    
-                                    //If yes
-                                    //If yes is the part before the = sign a letter
-                                    $variableName = strtok($Variable, '=');
-                                    if(isalpha($variableName))
-                                    {
-                                        //Get character set value AND it with 0x60
-                                        //Insert it in VARS array
-                                        $parseOptions->VARS[] = (($sinclairBasic[$variableName]) & 0x60);
-                                        $variableValue = substr($Variable, $TempPos + 1);
-                                        //Is value after the = sign a number
-                                        if (is_numeric($variableValue))
-                                        {
-                                            //If so
-                                            //Convert with fexp add result to VARS array 
-                                            $exponentMantissaArray = frexp($variableValue,$parseOptions->subMachine);
-                                            foreach($exponentMantissaArray as $element)
-                                            {
-                                                $parseOptions->VARS[] = $element;
-                                            }
-                                            $exponentMantissaArray =[];
-
-                                        }
-                                        //If not
-                                            //Error not a number
-                                        else
-                                        Error("Variable name ".$variableName." doesn't contain numeric value");
-                                    }
-                                    //If no 
-                                        // give error, not a char
-                                    else
-                                        Error("String variable name ".$variableName." is not an alphabetic character");
-                                }
-                                //If no
-                                else
-                                {
-
-                                    
-                                    $variableName = strtok($Variable, '=');
-                                    if(isalpha($variableName))
-                                    {
-                                        //Get first character set value AND it with 0xA0 add to VARS array
-                                        //Get character set value of each character add to VARS array
-                                        //For last character get char set value AND it with 0x80 add to array
-                                        $ptr = 0;
-                                        $parseOptions->VARS[] = (($sinclairBasic[$variableName[$ptr]]) & 0xA0);
-                                        while($ptr<strlen($variableName)+1)
-                                        {
-                                            $parseOptions->VARS[] = ($sinclairBasic[$variableName[$ptr]]);
-                                            $ptr++;
-                                        }
-                                        $parseOptions->VARS[] = (($sinclairBasic[$variableName[$ptr]]) & 0x80);
-                                        $variableValue = substr($Variable, $TempPos + 1);
-                                        //Is value after the = sign a number
-                                        if (is_numeric($variableValue))
-                                        {
-                                            //If so
-                                            //Convert with fexp add result to VARS array 
-                                            $exponentMantissaArray = frexp($variableValue,$parseOptions->subMachine);
-                                            foreach($exponentMantissaArray as $element)
-                                            {
-                                                $parseOptions->VARS[] = $element;
-                                            }
-                                            $exponentMantissaArray =[];
-
-                                        }
-                                        //If not
-                                            //Error not a number
-                                        else
-                                        Error("Variable name ".$variableName." doesn't contain numeric value");
-                                    }
-                                    //If no 
-                                        // give error, not a char
-                                    else
-                                        Error("String variable name ".$variableName." is not an alphabetic character");
-                                } 
-                                
-                                    
-                            }
-                            
-                            
-                            //Next we need to go through each variable and convert the text to current machine character set and add to VARS array
-                            //$parseOptions->VARS = array();
-                            //Then we need to add the value to the VARS array properly converted
-                        }
-                        break;
                     case "BASIC-DIM":
-                        if($unSetLines==false)
-                        {
-    
-                            $parseOptions->use_VARS = true;
-                            //Get list of variables
-                            $MachineList=explode(",",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
-                            //For each variable
-                        //TO DO
-                        }
-                        break;
                     case "BASIC-ARRAY":
                         if($unSetLines==false)
                         {
-        
                             $parseOptions->use_VARS = true;
-                            //Get list of variables
-                            $MachineList=explode(",",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
-                            //For each variable
-                        //TO DO
+                            $specKind = array("BASIC-VARS"=>'var', "BASIC-DIM"=>'dim', "BASIC-ARRAY"=>'array')[$TempBuffer];
+                            foreach(varsSplit(rtrim(substr($CurrentLine,$Ptr+1))) as $entry)
+                            {
+                                $entry = ltrim($entry);
+                                if($entry === '') continue;
+                                $parseOptions->varSpecs[] = array('kind'=>$specKind,'text'=>$entry,'line'=>$currentLineNum+1);
+                            }
                         }
                         break;
-                    
                     case "VAR-ALIAS":
-                        //Get list of aliases
-                        $AliasList=explode(",",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
-                        //TO DO
-                        //Build array of aliases
-                        //On next run through replace all instances of variables with aliases
+                        if($unSetLines==false)
+                            parseVarAliases(rtrim(substr($CurrentLine,$Ptr+1)), $parseOptions->varAliases, $sinclairBasicKeywords, $currentLineNum+1);
                         break;
                     case "DFILE":
                         if($unSetLines==false)
@@ -2998,7 +3988,7 @@ foreach ($basicLines as $CurrentLine)
                             $parseOptions->full_D_FILE = true;
                             //Clear TempBuffer
                             $TempBuffer=[];
-                            
+
                             while($Ptr < strlen($CurrentLine))
                             {
                                 if($CurrentLine[$Ptr] == "\\")
@@ -3009,11 +3999,11 @@ foreach ($basicLines as $CurrentLine)
                                         case "%": //Inverse characters
                                             $TempBuffer[] = $sinclairBasic[$CurrentLine[$Ptr+1].$CurrentLine[$Ptr+2]];
                                             $Ptr = $Ptr + 2;
-                                            break; 
+                                            break;
                                         case "&": //"" character
                                             $TempBuffer[] = $sinclairBasic["(A)"];
                                             $Ptr = $Ptr + 2;
-                                            break; 
+                                            break;
                                         case '\'': case '.': case ':': case ' ': case "'": case '!': case '>': case '<':case '#':case '~':case ')': case '(':case '@':// block graphics char
                                             //echo ($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])." returns ".$sinclairBasic[($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])].PHP_EOL;
                                             $TempBuffer[] = $sinclairBasic[($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])];
@@ -3025,11 +4015,11 @@ foreach ($basicLines as $CurrentLine)
                                     $TempBuffer[] = $sinclairBasic[$CurrentLine[$Ptr]];
                                 $Ptr++;
                             }
-                            
+
                             //Check line length
                             if(count($TempBuffer) > 32)
                                 Error("Line is too long for D_FILE line. Line No. ".$currentLineNum);
-                            
+
                             //Pad line to 32 characters
                             $TempBuffer = array_pad($TempBuffer,32,$sinclairBasic[" "]);
                             //Add line to D_FILE
@@ -3038,7 +4028,7 @@ foreach ($basicLines as $CurrentLine)
                             if($parseOptions->verboseMode)echo "Adding line '".implode($TempBuffer)."' to D_FILE, Line No. ".$currentLineNum.PHP_EOL;
                         }
                         break;
-                    case "DFILE-COLLAPSED": 
+                    case "DFILE-COLLAPSED":
                         if($unSetLines==false)
                         {
                             //Check if D_FILE is actually empty if not warn that d_file is not empty
@@ -3047,17 +4037,17 @@ foreach ($basicLines as $CurrentLine)
                             else
                                 //Set D_FILE collapsed
                                 $parseOptions->full_D_FILE = false;
-                            
+
                             if($parseOptions->verboseMode)echo "Collapsing D_FILE, Line No. ".$currentLineNum.PHP_EOL;
                         }
                         break;
-                    case "PARSE-REM":  
+                    case "PARSE-REM":
                         if($unSetLines==false)
                         {
-                               
+
                             $parseOptions->parseREM = true;
                         }
-                        break;    
+                        break;
                     case "MACHINE":
                         //Get list of machines
                         $MachineList=explode(",",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
@@ -3103,7 +4093,7 @@ foreach ($basicLines as $CurrentLine)
                         if(!in_array($parseOptions->machineType,$MachineList))
                         {
                             if($parseOptions->verboseMode)echo "Machine in exclude list Line No. ".$currentLineNum.PHP_EOL;
-                            
+
                             if($parseOptions->verboseMode)echo "Machine Type is ".$parseOptions->machineType.". Not in array, Line No. ".$currentLineNum.PHP_EOL;
                             //For a not case unset everyline until end-machine
                             $unSetLines=false;
@@ -3113,7 +4103,7 @@ foreach ($basicLines as $CurrentLine)
                             $unSetLines=true;
                         }
                         break;
-                    
+
                     case "MACHINE-NOT-SUB-TYPE":
                         //Get list of machines
                         $MachineList=explode(",",strtoupper(trim(substr($CurrentLine,$Ptr+1))));
@@ -3121,7 +4111,7 @@ foreach ($basicLines as $CurrentLine)
                         if(!in_array($parseOptions->subMachine,$MachineList))
                         {
                             if($parseOptions->verboseMode)echo "Machine in exclude list Line No. ".$currentLineNum.PHP_EOL;
-                                
+
                             if($parseOptions->verboseMode)echo "Machine Type is ".$parseOptions->subMachine.". Not in array, Line No. ".$currentLineNum.PHP_EOL;
                              //For a not case unset everyline until end-machine
                             $unSetLines=false;
@@ -3130,7 +4120,7 @@ foreach ($basicLines as $CurrentLine)
                         {
                             $unSetLines=true;
                         }
-                        break;    
+                        break;
                     case "END-MACHINE":
                         $unSetLines = false;
                         if($parseOptions->verboseMode)echo "Machine Type is ".$parseOptions->machineType.". End machine, Line No. ".$currentLineNum.PHP_EOL;
@@ -3153,7 +4143,7 @@ foreach ($basicLines as $CurrentLine)
                 unset( $basicLines[$currentLineNum] );
                 if($parseOptions->verboseMode)echo "Unsetting comment line. Line No. ",$currentLineNum,PHP_EOL;
             }
-            
+
             $currentLineNum++;
             continue 2;
         case "@":
@@ -3187,7 +4177,7 @@ foreach ($basicLines as $CurrentLine)
             }
             //Now delete line whether we are using labels or not
             unset( $basicLines[$currentLineNum] );
-            
+
 
 
             break;
@@ -3199,10 +4189,10 @@ foreach ($basicLines as $CurrentLine)
                 {
                     $TempString = (string)$Linenum . " " . $CurrentLine;
                     $basicLines[$currentLineNum] = $TempString;
-                    
+
                     if($parseOptions->verboseMode)echo "Processed: ",$currentLineNum,PHP_EOL;
                     //If using labels increment linenumber
-                    if($parseOptions->useLabels) $Linenum = $Linenum+$parseOptions->setLabelModeIncrement; 
+                    if($parseOptions->useLabels) $Linenum = $Linenum+$parseOptions->setLabelModeIncrement;
                 }
             }
     }
@@ -3233,36 +4223,67 @@ $currentLineNum = 0;
 //We now need a second pass to replace labels with line numbers
 if($parseOptions->useLabels)
 {
-    $Ptr = 0; 
+    $Ptr = 0;
     foreach ($basicLines as $CurrentLine)
     {
         $basicLines[$currentLineNum] = strReplaceAssoci($LabelNumberArray,$CurrentLine);
         $currentLineNum++;
-    } 
+    }
+}
+
+//Replace variable aliases now that any labels have been replaced
+if(count($parseOptions->varAliases) > 0)
+{
+    foreach ($basicLines as $aliasKey => $aliasLine)
+        $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
+}
+//The C64 doesn't use the Sinclair tokeniser below, it has its own
+if($parseOptions->subMachine == "C64")
+{
+    if(count($parseOptions->varSpecs) > 0)
+        Error("#!basic-vars:, #!basic-dim: and #!basic-array: can't be used on the C64, its variables aren't stored in the program file.");
+    if($parseOptions->outputTZX)
+        Error("TZX files are only for the Spectrum and Timex.");
+    if($parseOptions->outputFormat != "PRG" && $parseOptions->outputFormat != "RAW")
+        Error("The C64 can only make .PRG files, or raw programs with -r.");
+    if($parseOptions->autostartLine != 0x8000)
+        Warning("Auto-start has no effect on the C64, type RUN to start the program.");
+    c64CheckAliases($parseOptions->varAliases);
+    writeC64Prg($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+
+//Build the prefilled variables area
+if(count($parseOptions->varSpecs) > 0)
+{
+    $parseOptions->VARS = buildVarsArea($parseOptions->varSpecs, $parseOptions->varAliases, $parseOptions, $sinclairBasic);
+    if($parseOptions->verboseMode) echo "Variables area is ".count($parseOptions->VARS)." bytes".PHP_EOL;
 }
 
 $currentLineNum = 0;
 $Linenum = 0;
 $TempPtr = 0;
-var_dump($basicLines);
+if($parseOptions->verboseMode) var_dump($basicLines);
 
 //Open output file
-$OutputFile = fopen($parseOptions->outputFilename,"w") or die("Unable to open file!");
+$OutputFile = @fopen($parseOptions->outputFilename,"w") or Error("Unable to open output file ".$parseOptions->outputFilename);
 
-echo ">";
+if(!WEB_MODE) echo ">";
 foreach ($basicLines as $CurrentLine)
 {
-    
-    echo "=";
+
+    if(!WEB_MODE) echo "=";
     $currentLineNum++;
     $LastLinenum=$Linenum;
-    
+
     //Create TempOutputLine String to hold the contents to write to the output file.
     $TempBuffer=[];
     //Skip Empty Lines, containing only spaces, tabs or newlines
     if (strlen(trim($CurrentLine)) === 0) continue;
     $CurrentLineLength = strlen($CurrentLine);
-    $Ptr = 0;    
+    $Ptr = 0;
     // get line number
 
         //Skip empty space at start of line
@@ -3306,7 +4327,7 @@ foreach ($basicLines as $CurrentLine)
     //Write line number to buffer, MSB first, LSB second
     $TempBuffer[] = ($Linenum  & 0xff00) >> 8;
     $TempBuffer[] = $Linenum & 0xff;
-    
+
     // Remember the first line number to use when writing the sysvars
     if ($parseOptions->firstLineNum == -1) $parseOptions->firstLineNum = $Linenum;
 
@@ -3356,7 +4377,7 @@ foreach ($basicLines as $CurrentLine)
                                     $TempBuffer[] = $sinclairBasic[$CurrentLine[$Ptr+1]];
                                     $Ptr = $Ptr + 2;
                                     continue 3;
-                                    break; 
+                                    break;
                                 case "*": // copyright symbol
                                     $TempBuffer[] = $sinclairBasic["@"];
                                     $Ptr = $Ptr + 2;
@@ -3385,12 +4406,12 @@ foreach ($basicLines as $CurrentLine)
                                 $TempBuffer[] = $sinclairBasic[$CurrentLine[$Ptr+1].$CurrentLine[$Ptr+2]];
                                 $Ptr = $Ptr + 3;
                                 continue 3;
-                                break; 
+                                break;
                             case "&": //"" character
                                 $TempBuffer[] = $sinclairBasic["(A)"];
                                 $Ptr = $Ptr + 3;
                                 continue 3;
-                                break; 
+                                break;
                             case '\'': case '.': case ':': case ' ': case "'": case '!': case '>': case '<':case '#':case '~':case ')': case '(':case '@':// block graphics char
                                 //echo ($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])." returns ".$sinclairBasic[($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])].PHP_EOL;
                                 $TempBuffer[] = $sinclairBasic[($CurrentLine[$Ptr+1]==" "?"BLANK":$CurrentLine[$Ptr+1]).($CurrentLine[$Ptr+2]==" "?"BLANK":$CurrentLine[$Ptr+2])];
@@ -3401,7 +4422,7 @@ foreach ($basicLines as $CurrentLine)
                         break;
 
                 }
-                
+
             }
             //Deal with control codes
             if($CurrentLine[$Ptr] == "{")
@@ -3413,7 +4434,7 @@ foreach ($basicLines as $CurrentLine)
                 $TextBuffer="";
                 switch($controlCode)
                 {
-                    case 'BLK': case 'WHT': case 'RED': case 'MAG': case 'GRN': case 'CYN': case 'YEL': case 'BLU': 
+                    case 'BLK': case 'WHT': case 'RED': case 'MAG': case 'GRN': case 'CYN': case 'YEL': case 'BLU':
                         if(array_key_exists($controlCode,$sinclairControlCodes))
                         {
                             $TempBuffer[] = $sinclairControlCodes[$controlCode];
@@ -3421,14 +4442,14 @@ foreach ($basicLines as $CurrentLine)
                             echo $controlCode;
                         }
                         continue 2;
-                    case 'PBLK': case 'PWHT': case 'PRED': case 'PMAG': case 'PGRN': case 'PCYN': case 'PYEL': case 'PBLU': 
+                    case 'PBLK': case 'PWHT': case 'PRED': case 'PMAG': case 'PGRN': case 'PCYN': case 'PYEL': case 'PBLU':
                         if(array_key_exists($controlCode,$sinclairControlCodes))
                         {
                             $TempBuffer[] = $sinclairControlCodes[$controlCode];
                             $TempBuffer[] = $sinclairControlValues[substr($controlCode,1)];
                         }
                         continue 2;
-                    case 'RVON': case 'RVOFF': case 'FLON': case 'FLOFF': case 'BRON': case 'BROFF': case 'OVRON': case 'OVROFF': 
+                    case 'RVON': case 'RVOFF': case 'FLON': case 'FLOFF': case 'BRON': case 'BROFF': case 'OVRON': case 'OVROFF':
                         if(array_key_exists($controlCode,$sinclairControlCodes))
                         {
                             $TempBuffer[] = $sinclairControlCodes[$controlCode];
@@ -3453,8 +4474,8 @@ foreach ($basicLines as $CurrentLine)
                             $tempCodeArray=explode(",",$tempCodeArray[1]);
                             $TempBuffer[] = (int)$tempCodeArray[0];
                             //Do we have a second?
-                            if(array_key_exists(1,$tempCodeArray))  
-                                $TempBuffer[] = (int)$tempCodeArray[1]; 
+                            if(array_key_exists(1,$tempCodeArray))
+                                $TempBuffer[] = (int)$tempCodeArray[1];
                         }
                         var_dump($first_token, $second_token);
                         continue 2;
@@ -3477,16 +4498,16 @@ foreach ($basicLines as $CurrentLine)
         }
         if($Ptr == strlen($CurrentLine))
             continue;
-        
+
         //If not in a string then anything starting with a character is either a keyword or variable
-        if((ctype_alpha($CurrentLine[$Ptr])) && !$InString && ($Ptr != strlen($CurrentLine)-1) ) 
+        if((ctype_alpha($CurrentLine[$Ptr])) && !$InString && ($Ptr != strlen($CurrentLine)-1) )
         {
             $TextBuffer="";
             $TextBuffer2="";
             if($Ptr < strlen($CurrentLine))
             {
                 //Need to get all alphabetical characters and $ to allow for SCREEN$,VAL$, etc and String variables
-                while($Ptr < strlen($CurrentLine) and (ctype_alpha($CurrentLine[$Ptr])) or ($CurrentLine[$Ptr] == "$"))
+                while($Ptr < strlen($CurrentLine) and ((ctype_alpha($CurrentLine[$Ptr])) or ($CurrentLine[$Ptr] == "$")))
                 {
                     $TextBuffer=$TextBuffer . $CurrentLine[$Ptr];
                     /*if($Ptr < strlen($CurrentLine)-1)
@@ -3500,10 +4521,10 @@ foreach ($basicLines as $CurrentLine)
                 }
 
             }
-            
+
             if($parseOptions->verboseMode)echo "Current Buffer State: ".strtoupper($TextBuffer).PHP_EOL;
             //Check if REM, if so record keyword and then transfer everything after REM to $TempBuffer and continue, unless $parseOptions->parseREM = true
-            
+
             if($parseOptions->parseREM == false)
             {
                 if(strtoupper($TextBuffer) == "REM")
@@ -3525,13 +4546,13 @@ foreach ($basicLines as $CurrentLine)
             //Check if it is GO, if so keep GOing for TO or SUB
             if(strcasecmp($TextBuffer,"GO") == 0)
             {
-                
+
                 //Set TempPtr to current location we will need this to go back to if it is a variable named GO
                 $TempPtr = $Ptr;
                 $Ptr++;
                 while((!ctype_alpha($CurrentLine[$Ptr])))
                 {
-                    
+
                     $Ptr++;
                     if($Ptr >= strlen($CurrentLine))
                         break;
@@ -3709,7 +4730,7 @@ foreach ($basicLines as $CurrentLine)
                         if($Ptr >= strlen($CurrentLine))
                             break;
                     }
-    
+
                     while((ctype_alpha($CurrentLine[$Ptr])))
                     {
                         $TextBuffer2=$TextBuffer2 . $CurrentLine[$Ptr];
@@ -3732,7 +4753,7 @@ foreach ($basicLines as $CurrentLine)
                     }
                 }
             }
-            
+
             //Check if matches token array if so write to file
             if(array_key_exists(strtoupper($TextBuffer),$sinclairBasicKeywords))
             {
@@ -3747,7 +4768,7 @@ foreach ($basicLines as $CurrentLine)
 
             //If we are here it must be a variable
             //Write what we have to the output file and clear the buffer
-            
+
             $chars = str_split($TextBuffer,1);
             foreach($chars as $char)
             {
@@ -3767,7 +4788,7 @@ foreach ($basicLines as $CurrentLine)
             $TextBuffer = "";
 
             //we might have more of the same variable if it ends in a number or contains spaces e.g. Dog Faced Boy 23 which is legal in Sinclair Basic
-            
+
             while((ctype_alpha($CurrentLine[$Ptr])) or (ctype_digit($CurrentLine[$Ptr])) or (ctype_space($CurrentLine[$Ptr])))
             {
                 if(!(ctype_space($CurrentLine[$Ptr])))
@@ -3775,7 +4796,7 @@ foreach ($basicLines as $CurrentLine)
                     $TextBuffer=$TextBuffer . $CurrentLine[$Ptr];
                     if($parseOptions->verboseMode)echo "Start of variable output ptr value: ".$CurrentLine[$Ptr].PHP_EOL;
                     if($parseOptions->verboseMode)echo "Start of variable output TestBuffer: ".$TextBuffer.PHP_EOL;
-                } 
+                }
                 else
                 {
                     //Check if we have reached a key word
@@ -3788,10 +4809,10 @@ foreach ($basicLines as $CurrentLine)
                             $Ptr++;
                         continue 2;
                     }
-                    else 
+                    else
                     {
                         //The rest should be variable write it out and clear buffer
-                        
+
                         if($parseOptions->verboseMode)echo "Writing TestBuffer: ".$TextBuffer.PHP_EOL;
                         $chars = str_split($TextBuffer,1);
                         foreach($chars as $char)
@@ -3810,7 +4831,7 @@ foreach ($basicLines as $CurrentLine)
                         }
                         $TextBuffer = "";
                     }
-                }              
+                }
                 $Ptr++;
                 if($Ptr == strlen($CurrentLine))
                 {
@@ -3834,7 +4855,7 @@ foreach ($basicLines as $CurrentLine)
                     $TempBuffer[] = $sinclairBasic[strtoupper($char)];
                 }
             }
-            
+
         }
         $TextBuffer = "";
         //Hopefully we have dealt with anynumbers on the end of variable names so now convert any variables
@@ -3970,17 +4991,29 @@ foreach ($basicLines as $CurrentLine)
 }
 fclose($OutputFile);
 
+//On the Spectrum family the variables follow the program in the same block, the header says where the program ends
+$parseOptions->programLength = -1;
+if(count($parseOptions->VARS) > 0 && $parseOptions->subMachine == "SPECTRUM" && in_array($parseOptions->outputFormat, array("TAP","RAW","DOS")))
+{
+    clearstatcache();
+    $parseOptions->programLength = filesize($parseOptions->outputFilename);
+    if($parseOptions->programLength + count($parseOptions->VARS) > 65000)
+        Error("The program and its variables are too big for one block.");
+    file_put_contents($parseOptions->outputFilename, implode('', array_map('chr', $parseOptions->VARS)), FILE_APPEND);
+    clearstatcache(); //The header code reads the new file size
+}
+
 //Now we append the spectrum header and write file
 switch($parseOptions->outputFormat)
 {
-    case "TAP" : 
+    case "TAP" :
         prependSpectrumTapeHeader($parseOptions);
         break;
     case "RAW" :
         //Do nothing as file has already been written
         break;
     case "DOS" :
-        prependPlus3Header($parseOptions);
+        prependPlus3Header($parseOptions->outputFilename,$parseOptions);
         break;
     case "P81" :
         prependZX81TapeHeader($parseOptions,$sinclairBasic);
@@ -4001,6 +5034,12 @@ if($parseOptions->outputTZX)
     else
         prependTZXHeader($parseOptions);
 }
+
+if($parseOptions->outputWav)
+    writeWavFile($parseOptions, $sinclairBasic);
+
+if(WEB_MODE)
+    webFinish($parseOptions);
 
 /*
 TO DO
