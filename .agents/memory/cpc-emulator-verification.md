@@ -39,3 +39,14 @@ would overstate what an original-ROM loading test proves.
 **How to apply:** Label local hardware variants explicitly, keep firmware and
 CPU execution unchanged, and do not imply a cassette check also verifies disks
 or real analogue playback.
+
+Keep execution-result rows within the ROM's display width (40 columns at
+startup), including BASIC's numeric padding.
+
+**Why:** The firmware inserts screen-wrap line breaks into the observed text
+trace. A long PRINT can therefore split a correct result across rows even
+though the source has only one PRINT.
+
+**How to apply:** Prefer several short labelled result rows. Preserve row-by-row
+comparison so missing or extra computations cannot be hidden by flattening
+all transcript whitespace.

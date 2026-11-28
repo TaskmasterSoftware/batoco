@@ -297,6 +297,22 @@ WAV samples with detected transitions.
 
 ### Programs and observed results
 
+Five execution cases also run under both the original 464 BASIC 1.0 and
+6128 BASIC 1.1 ROMs, using only the independent single-file fixture transport:
+
+- Decimal constants across compact, byte and signed-word boundaries, negative
+  values, hexadecimal/binary constants, floating point and exponent notation,
+  plus arithmetic precedence.
+- Implicit and `LET` assignments, reassignment, and integer/real/string suffixes.
+- Ascending, descending `STEP` and nested `FOR`/`NEXT` loops.
+- Forward/backward `GOTO`, conditional branches and nested `GOSUB`/`RETURN`.
+- Numeric/string `DATA` and `READ`, sequential reads, and plain/targeted `RESTORE`.
+
+The runner compares every printed result, in order, to hand-calculated answers,
+then requires `Ready` after the final result. Only numeric padding and line-ending
+conventions are ignored. Missing, extra or incorrect results fail even if the
+program prints its final marker. These checks do not use the DSK exporter.
+
 The main program is generated separately with `-m CPC464` and `-m CPC6128`,
 both with and without `-r`:
 

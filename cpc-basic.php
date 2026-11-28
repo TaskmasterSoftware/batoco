@@ -88,12 +88,16 @@ function cpcBasicKeywords($basicVersion)
 
 function cpcAppendNumber($number)
 {
-    if($number >= 0 && $number <= 10)
+    if($number >= 0 && $number <= 9)
         return chr(0x0E + $number);
     if($number >= 0 && $number <= 255)
         return "\x19".chr($number);
-    if($number >= -32768 && $number <= 65535)
+    if($number >= -32768 && $number <= 32767)
         return "\x1A".pack("v", $number & 0xFFFF);
+    // The ROM reads 0x1A as signed. Larger positive decimal constants must
+    // use the native real format or 32768..65535 become negative at runtime.
+    if($number >= 32768 && $number <= 65535)
+        return cpcAppendFloat($number);
     return null;
 }
 
@@ -244,7 +248,11 @@ function cpcTokenizeLine($source, $basicVersion, $lineNumber)
             }
             else
             {
-                $encoded = $isFloat ? cpcAppendFloat($number) : cpcAppendNumber($number);
+                if($character === '&')
+                    $encoded = $number <= 65535
+                        ? chr($base === 2 ? 0x1B : 0x1C).pack("v", $number) : null;
+                else
+                    $encoded = $isFloat ? cpcAppendFloat($number) : cpcAppendNumber($number);
                 if($encoded === null)
                     Error("CPC BASIC line ".$lineNumber." contains a number outside the supported range.");
                 $output .= $encoded;
@@ -386,6 +394,23 @@ function cpcTokenizeLine($source, $basicVersion, $lineNumber)
                         Error("CPC BASIC 1.0 on the CPC 464 does not support ".$newKeyword.".");
                 }
             }
+            // Variables are not ASCII in a saved tokenized program. The ROM
+            // resolves the initially zero offset when it first uses the name.
+            $start = $position;
+            while($position < $length && preg_match('/[A-Za-z0-9_]/', $source[$position]))
+                $position++;
+            $name = substr($source, $start, $position - $start);
+            $type = 0x0D;
+            if($position < $length && strpos('%$!', $source[$position]) !== false)
+            {
+                $types = array('%'=>0x02, '$'=>0x03, '!'=>0x04);
+                $type = $types[$source[$position++]];
+            }
+            $name[strlen($name) - 1] = chr(ord($name[strlen($name) - 1]) | 0x80);
+            $output .= chr($type)."\x00\x00".$name;
+            $expectLineReference = false;
+            $lineReferenceList = false;
+            continue;
         }
 
         if($lineReferenceList && $character === ',')

@@ -414,6 +414,34 @@ try {
     $check(strpos($cpcRaw, "\xBF \x0F,\x19\xFF,\x1A\x00\x01,\x1F") !== false, 'CPC numeric constants use native compact encodings');
     $check(strpos($cpcRaw, "\xA0 \x1E\x0A\x00") !== false, 'CPC GOTO references use native line-number tokens');
 
+    $cpcBoundaryInput = $writeFixture('cpc-numeric-boundaries.bas', "10 PRINT 9,10,11,32767,32768,65535,-32768\n");
+    foreach (array('CPC464', 'CPC6128') as $machine) {
+        $result = $run(array($cpcBoundaryInput, '-m', $machine, '-r', '-o', 'cpc-boundaries.bas'), $work);
+        $boundaryRaw = is_file($work.DIRECTORY_SEPARATOR.'cpc-boundaries.bas')
+            ? file_get_contents($work.DIRECTORY_SEPARATOR.'cpc-boundaries.bas') : '';
+        $boundaryBody = "\xBF \x17,\x19\x0A,\x19\x0B,\x1A\xFF\x7F,"
+            . "\x1F\x00\x00\x00\x00\x90,\x1F\x00\x00\xFF\x7F\x90,"
+            . "\xF5\x1F\x00\x00\x00\x00\x90";
+        $check($result['status'] === 0
+            && $boundaryRaw === pack('vv', strlen($boundaryBody) + 5, 10).$boundaryBody."\0\0\0",
+            $machine.' encodes 10 as a byte and positive signed-word overflow as native real constants');
+    }
+
+    $cpcVariables = $writeFixture('cpc-variables.bas',
+        "10 LET total=10:count%=1:ratio!=1.5:label$=\"GOTO\"\n20 PRINT total,count%,ratio!,label$\n");
+    foreach (array('CPC464', 'CPC6128') as $machine) {
+        $result = $run(array($cpcVariables, '-m', $machine, '-r', '-o', 'cpc-variables-output.bas'), $work);
+        $variablesRaw = is_file($work.DIRECTORY_SEPARATOR.'cpc-variables-output.bas')
+            ? file_get_contents($work.DIRECTORY_SEPARATOR.'cpc-variables-output.bas') : '';
+        $check($result['status'] === 0
+            && substr_count($variablesRaw, "\x0D\0\0tota\xEC") === 2
+            && substr_count($variablesRaw, "\x02\0\0coun\xF4") === 2
+            && substr_count($variablesRaw, "\x04\0\0rati\xEF") === 2
+            && substr_count($variablesRaw, "\x03\0\0labe\xEC") === 2
+            && strpos($variablesRaw, '"GOTO"') !== false,
+            $machine.' encodes untyped, integer, real and string variable definitions and references');
+    }
+
     $cpcDecInput = $writeFixture('cpc-basic10-dec.bas', "10 PRINT DEC$((1))\n");
     $result = $run(array($cpcDecInput, '-m', 'CPC464', '-r', '-o', 'cpc-basic10-dec-output.bas'), $work);
     $cpcDec = is_file($work . DIRECTORY_SEPARATOR . 'cpc-basic10-dec-output.bas')

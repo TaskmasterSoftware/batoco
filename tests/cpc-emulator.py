@@ -109,7 +109,7 @@ def convert(source, model, output, raw=False):
     return subprocess.run(command, capture_output=True, text=True, timeout=20)
 
 
-def run_case(model, name, file, expected, image=None):
+def run_case(model, name, file, expected, image=None, expected_lines=None):
     disk = WORK / f"{model}-{name}.dsk"
     disk.write_bytes(disk_image(file) if image is None else image)
     result = subprocess.run([str(WORK / "cpc-emulator"), str(model),
@@ -118,7 +118,123 @@ def run_case(model, name, file, expected, image=None):
     (WORK / f"{model}-{name}.txt").write_text(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError(f"{model} {name} failed:\n{result.stdout}{result.stderr}")
+    if expected_lines is not None:
+        check_execution_output(result.stdout, expected_lines)
     print(f"PASS: CPC {model} {name}: {expected}", flush=True)
+
+
+def check_execution_output(transcript, expected_lines):
+    """Compare ROM-printed values, never converter tokens or source literals."""
+    # Ignore only PRINT's numeric padding and CR/LF convention, not line order,
+    # missing/extra results, signs, decimal points or digits.
+    lines = [" ".join(line.split()) for line in transcript.splitlines() if line.strip()]
+    try:
+        start = lines.index("RESULT BEGIN")
+        end = lines.index("RESULT END", start + 1)
+    except ValueError as error:
+        raise RuntimeError(f"Missing execution delimiters:\n{transcript}") from error
+    actual = lines[start + 1:end]
+    if actual != expected_lines or lines[end + 1:] != ["Ready"]:
+        raise RuntimeError(
+            f"Execution output mismatch: expected {expected_lines!r} then Ready, "
+            f"got {lines[start + 1:]!r}")
+
+
+def run_execution_cases():
+    # Hand-calculated answers are intentionally independent of cpc-basic.php.
+    # Each small AMSDOS file uses disk_image(), NOT the production DSK exporter.
+    cases = [
+        ("numbers", [
+            '20 PRINT "ZERO ";0',
+            '30 PRINT "SMALL ";1;2;3;4;5',
+            '35 PRINT "SMALL HIGH ";6;7;8;9;10;11',
+            '40 PRINT "BYTE ";255;256',
+            '50 PRINT "WORD ";32767;32768;65535',
+            '60 PRINT "NEGATIVE ";-1;-256;-32768',
+            '70 PRINT "FLOAT ";1.5;-2.25;0.125',
+            '80 PRINT "EXPONENT ";1.25E2;1E-3*1000',
+            '90 PRINT "BASES ";&FF;&X101010',
+            '100 PRINT "ARITHMETIC ";2+3*4;(2+3)*4;7/2;2^5',
+            '110 PRINT "SIGNED BASES ";&FFFF;&X1000000000000000',
+        ], [
+            "ZERO 0", "SMALL 1 2 3 4 5", "SMALL HIGH 6 7 8 9 10 11", "BYTE 255 256",
+            "WORD 32767 32768 65535", "NEGATIVE -1 -256 -32768",
+            "FLOAT 1.5 -2.25 0.125", "EXPONENT 125 1", "BASES 255 42",
+            "ARITHMETIC 14 20 3.5 32",
+            "SIGNED BASES -1 -32768",
+        ]),
+        ("assignment", [
+            '20 LET total=12',
+            '30 total=total*3+2',
+            '40 count%=7:ratio!=1.5:label$="VALUE"',
+            '50 PRINT label$;" ";total;count%;ratio!',
+            '60 ratio!=ratio!/4:count%=count%-10',
+            '70 PRINT "UPDATED ";total;count%;ratio!',
+        ], ["VALUE 38 7 1.5", "UPDATED 38 -3 0.375"]),
+        ("for-next", [
+            '20 total=0',
+            '30 FOR i=1 TO 5',
+            '40 total=total+i',
+            '50 NEXT i',
+            '60 PRINT "SUM ";total',
+            '70 FOR j=6 TO 0 STEP -2:total=total+j:NEXT j',
+            '80 PRINT "DESCENDING ";total',
+            '90 total=0',
+            '100 FOR i=1 TO 3:FOR j=1 TO 2',
+            '110 total=total+i*j',
+            '120 NEXT j:NEXT i',
+            '130 PRINT "NESTED ";total',
+        ], ["SUM 15", "DESCENDING 27", "NESTED 18"]),
+        ("branches", [
+            '20 total=1:GOTO 50',
+            '30 PRINT "WRONG GOTO":END',
+            '50 GOSUB 200',
+            '60 PRINT "RETURNED ";total',
+            '70 total=total+1',
+            '80 IF total<15 THEN 50',
+            '90 GOTO 900',
+            '200 total=total*2:GOSUB 300:RETURN',
+            '300 total=total+3:RETURN',
+        ], ["RETURNED 5", "RETURNED 15"]),
+        ("data-read", [
+            '20 DATA 12,-3,1.5,"GOTO"',
+            '30 DATA 0.125,2.5E1',
+            '40 READ a,b,c,label$,d,e',
+            '50 PRINT label$;" ";a+b+c+d+e',
+            '60 RESTORE:READ a:PRINT "RESTORED ";a',
+            '70 RESTORE 30:READ d,e:PRINT "TARGET ";d;e',
+        ], ["GOTO 35.625", "RESTORED 12", "TARGET 0.125 25"]),
+    ]
+    for model in (464, 6128):
+        for name, body, expected in cases:
+            source = WORK / f"execution-{name}.bas"
+            source.write_text('\n'.join([
+                '10 PRINT "RESULT BEGIN"', *body,
+                '900 PRINT "RESULT END"', '910 END', '',
+            ]))
+            output = WORK / f"{model}-execution-{name}.bas"
+            result = convert(source, model, output)
+            if result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
+            run_case(model, f"execution-{name}", output.read_bytes(), "RESULT END",
+                     expected_lines=expected)
+    # A printed end marker alone must not hide incorrect/partial computation
+    # or a failure to return to BASIC. Exercise the oracle against a real trace.
+    transcript = (WORK / "6128-execution-data-read.txt").read_text()
+    for bad in (
+        transcript.replace("35.625", "35.5"),
+        transcript.replace("RESTORED  12 ", ""),
+        transcript.replace("RESULT END", "EXTRA RESULT\nRESULT END"),
+        transcript.rsplit("Ready", 1)[0],
+        transcript.replace("RESULT BEGIN", "MISSING BEGIN"),
+        transcript.replace("RESULT END", "MISSING END"),
+    ):
+        try:
+            check_execution_output(bad, cases[-1][2])
+        except RuntimeError:
+            continue
+        raise RuntimeError("Execution oracle accepted incorrect or incomplete output")
+    print("PASS: execution oracle rejects wrong, missing and extra results or missing Ready", flush=True)
 
 
 def run_exported_disk(source, model, name, expected, extents=1):
@@ -217,6 +333,7 @@ def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inve
 
 def main():
     prepare()
+    run_execution_cases()
     large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
     # Stock 464, original OS/BASIC, no AMSDOS: exercise sample quantization
     # at the minimum supported rate, common playback rates and both polarities.
