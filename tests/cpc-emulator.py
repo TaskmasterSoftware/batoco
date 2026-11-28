@@ -109,17 +109,23 @@ def convert(source, model, output, raw=False):
     return subprocess.run(command, capture_output=True, text=True, timeout=20)
 
 
-def run_case(model, name, file, expected, image=None, expected_lines=None):
+def run_case(model, name, file, expected, image=None, expected_lines=None, filename=None):
     disk = WORK / f"{model}-{name}.dsk"
     disk.write_bytes(disk_image(file) if image is None else image)
-    result = subprocess.run([str(WORK / "cpc-emulator"), str(model),
-                             str(WORK / "roms"), str(disk), expected],
-                            capture_output=True, text=True, timeout=60)
+    command = [str(WORK / "cpc-emulator"), str(model),
+               str(WORK / "roms"), str(disk), expected]
+    if filename is not None:
+        command.extend(["--filename", filename])
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     (WORK / f"{model}-{name}.txt").write_text(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError(f"{model} {name} failed:\n{result.stdout}{result.stderr}")
     if expected_lines is not None:
         check_execution_output(result.stdout, expected_lines)
+    if filename is not None and [line.strip() for line in result.stdout.splitlines()
+                                 if line.strip()][-2:] != [expected, "Ready"]:
+        raise RuntimeError(f"CPC {model} {name}: expected final {expected!r} then Ready:\n"
+                           f"{result.stdout}")
     print(f"PASS: CPC {model} {name}: {expected}", flush=True)
 
 
@@ -237,10 +243,11 @@ def run_execution_cases():
     print("PASS: execution oracle rejects wrong, missing and extra results or missing Ready", flush=True)
 
 
-def run_exported_disk(source, model, name, expected, extents=1):
-    # Keep TEST.BAS as the internal name expected by the ROM runner. Mount the
-    # converter's actual image, never the independent single-extent fixture.
-    exported = WORK / "test.dsk"
+def run_exported_disk(source, model, name, expected, extents=1,
+                      output_basename="test.dsk", filename="TEST.BAS"):
+    # Mount the converter's actual image, never the independent fixture.
+    # Filename expectations are explicit test data, not exporter-derived names.
+    exported = WORK / output_basename
     result = subprocess.run(
         ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
          "-dsk", "-o", str(exported)],
@@ -250,11 +257,29 @@ def run_exported_disk(source, model, name, expected, extents=1):
     image = exported.read_bytes()
     # DATA directory starts after the disk and first track headers.
     directory = image[512:512 + 2048]
+    stem, extension = filename.split(".")
+    directory_name = (stem.ljust(8) + extension.ljust(3)).encode("ascii")
     entries = [directory[pos:pos + 32] for pos in range(0, 2048, 32)
-               if directory[pos] == 0 and directory[pos + 1:pos + 12] == b"TEST    BAS"]
+               if directory[pos] == 0 and directory[pos + 1:pos + 12] == directory_name]
     if len(entries) != extents or [entry[12] for entry in entries] != list(range(extents)):
         raise RuntimeError(f"CPC {model} {name}: expected {extents} CP/M extents")
-    run_case(model, name, b"", expected, image=image)
+    run_case(model, name, b"", expected, image=image, filename=filename)
+
+
+def run_disk_filename_cases():
+    source = WORK / "disk-filenames.bas"
+    # Compute the final message at runtime, after earlier statements execute.
+    source.write_text('10 MODE 1\n20 a$="DISK NAME"\n30 a$=a$+" OK"\n'
+                      '40 PRINT a$\n50 END\n')
+    cases = [
+        ("lowercase", "hello.dsk", "HELLO.BAS"),
+        ("punctuation", "go!-1.dsk", "GO!-1.BAS"),
+        ("truncated", "longfilename.dsk", "LONGFILE.BAS"),
+    ]
+    for model in (464, 6128):
+        for name, basename, filename in cases:
+            run_exported_disk(source, model, f"disk-filename-{name}",
+                              "DISK NAME OK", output_basename=basename, filename=filename)
 
 
 def cassette_pulses(image):
@@ -333,6 +358,7 @@ def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inve
 
 def main():
     prepare()
+    run_disk_filename_cases()
     run_execution_cases()
     large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
     # Stock 464, original OS/BASIC, no AMSDOS: exercise sample quantization

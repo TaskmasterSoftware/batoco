@@ -198,14 +198,24 @@ static bool check_664_mapping(void) {
 }
 
 int main(int argc, char **argv) {
-    if ((argc != 5 && argc != 6) || (strcmp(argv[1], "464")
+    if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|wav]\n");
+        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|wav|--filename AMSDOS-FILENAME]\n");
         return 2;
     }
     bool wav = argc == 6 && !strcmp(argv[5], "wav");
     bool cassette = wav || (argc == 6 && !strcmp(argv[5], "tape"));
-    if ((argc == 6 && !cassette) || (!cassette && !strcmp(argv[1], "664"))) return 2;
+    bool named_disk = argc == 7 && !strcmp(argv[5], "--filename");
+    if ((argc == 6 && !cassette) || (argc == 7 && !named_disk)
+            || (!cassette && !strcmp(argv[1], "664"))) return 2;
+    const char *filename = named_disk ? argv[6] : "TEST.BAS";
+    /* Keep a supplied disk name inside one quoted RUN command. */
+    if (!cassette && (!strlen(filename) || strlen(filename) > 12
+            || strspn(filename, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_!#$%&'()@^{}~-.")
+                != strlen(filename))) {
+        fprintf(stderr, "Expected a normalized AMSDOS filename\n");
+        return 2;
+    }
     /* WAV transport coverage deliberately targets the stock cassette 464. */
     if (wav && strcmp(argv[1], "464")) return 2;
     bool disk_firmware = !cassette || strcmp(argv[1], "464");
@@ -263,7 +273,9 @@ int main(int argc, char **argv) {
         type(" ");
         run_ms(180000);
     } else {
-        type("RUN\"TEST.BAS\"\r");
+        char command[32];
+        snprintf(command, sizeof(command), "RUN\"%s\"\r", filename);
+        type(command);
         /* Allow the ROM to read several CP/M extents before BASIC executes. */
         run_ms(30000);
     }

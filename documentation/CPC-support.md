@@ -353,6 +353,7 @@ Verified in the headless emulator:
 | CPC 6128 BASIC 1.1 single-/multi-block CDT | Executed `FRAME`, printed `TAPE BASIC 1.1 OK` / `TAPE BASIC 1.1 END OK`, returned to `Ready` |
 | CPC 464 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
+| CPC 464 with disk expansion / CPC 6128, lowercase, punctuation and long DSK basenames | Loaded normalized AMSDOS names, printed final `DISK NAME OK`, returned to `Ready` |
 | CPC 464 with disk expansion, three-extent exported DSK | Printed `DISK END OK` from the final extent, returned to `Ready` |
 | CPC 6128 three-extent exported DSK | Printed `DISK END OK` from the final extent, returned to `Ready` |
 | CPC 464 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
@@ -398,6 +399,12 @@ insert one of the generated `.dsk` files in drive A, and enter:
 ```basic
 RUN"TEST.BAS"
 ```
+
+For the filename fixtures, use `HELLO.BAS` (`hello.dsk`),
+`GO!-1.BAS` (`go!-1.dsk`), or
+`LONGFILE.BAS` (`longfilename.dsk`) instead. These names are fixed expectations
+for the existing uppercase, allowed punctuation and eight-character
+truncation rules; the original ROM performs the file lookup and execution.
 
 Expect the same messages as in the table. CPC 664 disk loading, independently
 validated cycle-accurate 664 hardware, physical cassette playback, near-limit programs in ROM, and

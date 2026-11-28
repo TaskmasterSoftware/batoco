@@ -50,3 +50,14 @@ though the source has only one PRINT.
 **How to apply:** Prefer several short labelled result rows. Preserve row-by-row
 comparison so missing or extra computations cannot be hidden by flattening
 all transcript whitespace.
+
+Do not treat retained punctuation and punctuation replaced with underscores as
+equivalent ROM-lookup coverage.
+
+**Why:** An exploratory `A_B_C.BAS` load returned `Bad command` on both original
+ROM sets, whereas `GO!-1.BAS` loaded successfully. The cause was not established;
+converter acceptance alone does not prove ROM lookup or keyboard entry works.
+
+**How to apply:** Keep these cases separate when extending filename tests.
+Investigate the failing entry path before changing the exporter's naming rules
+or claiming underscore-substituted names have passed ROM verification.
