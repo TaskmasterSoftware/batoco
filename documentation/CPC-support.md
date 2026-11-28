@@ -9,7 +9,8 @@ tokenized program is preceded by a 128-byte AMSDOS header with the BASIC file
 type, output filename, program length, standard BASIC load address (`&0170`),
 and header checksum. The resulting file can be added to a CPC disk image.
 `-r` writes only the headerless tokenized program data; that form is not a
-complete AMSDOS disk file. Use `-cdt` for native cassette output instead.
+complete AMSDOS disk file. Use `-cdt` for a native cassette image or `-w` for
+playable native cassette WAV audio instead.
 
 ## Stock CPC 464 cassette output
 
@@ -32,9 +33,8 @@ RUN""
 Start playback and press a key at `Press PLAY then any key:`. Alternatively,
 `LOAD""` loads without running; type `RUN` afterward. To request this example
 by name use `RUN"DEMO"`. On a CPC 664/6128 or disk-expanded 464 enter `|TAPE`
-first so the ROM uses cassette rather than disk. A real machine needs the
-image played through a compatible cassette/audio device; BATOCO does not
-produce CPC WAV audio.
+first so the ROM uses cassette rather than disk. For real hardware, use the
+WAV mode described below rather than playing the CDT file in an audio player.
 
 The output extension is replaced with `.cdt`, defaulting to `out.cdt`.
 The internal cassette filename is the output basename uppercased, with
@@ -49,6 +49,69 @@ For web conversion, use `input=input.bas&m=CPC464&cdt=on&o=demo.cdt`.
 `-z`, `-3`, or C64 disk names (`-dn`). The existing CPC restrictions on
 REM parsing (`-f`), Commodore case swapping (`-cs`) and variable directives
 also apply. Incompatible combinations fail before writing output.
+
+### Physical WAV playback
+
+```sh
+php batoco.php input.bas -m CPC464 -w -o demo.wav
+# Optional: choose a rate and reverse signal polarity
+php batoco.php input.bas -m CPC464 -w -wr 48000 -wi -o demo.wav
+```
+
+All three CPC profiles support `-w`. Web conversion uses
+`input=input.bas&m=CPC464&w=on&wr=44100&o=demo.wav`; add `wi=on` for inversion.
+This produces **only one WAV**, not BAS, DSK or CDT sidecars. The output
+extension is replaced with `.wav` (default `out.wav`); the internal tape name
+follows the same 16-character basename rules as CDT. An extension alone
+does not select audio, and `-n` does not override the name.
+
+The file is standard uncompressed **unsigned 8-bit mono PCM**, default
+**44100 samples/second**. `-wr` accepts integers from 8000 to 192000; 44100 or
+48000 is recommended for playback. Low/high levels are 0/255, silence is 128;
+`-wi` swaps only low and high. These digital sample levels do not specify an
+electrical output voltage: the player, volume setting and interface determine
+that. The same native cassette records, CRCs and timings feed both CDT and
+WAV. Integer cumulative 3.5 MHz tick positions are rounded to the nearest
+sample, avoiding timing drift across long files. There are two seconds of
+initial silence. Each record's pause begins with 1 ms at the level opposite
+the last pulse, then midpoint silence for the rest of the native pause
+(1000 ms for headers, 2500 ms for data, including the final record).
+
+`-w` cannot be combined with `-cdt`, raw (`-r`), DSK (`-dsk`), D64 (`-d`),
+TZX (`-z`), +3DOS (`-3`), or C64 disk labels (`-dn`). CPC restrictions on
+`-f`, `-cs` and variable directives still apply. Spectrum and other Sinclair
+WAV output are unchanged.
+
+1. Use a player with a headphone/line output and a suitable CPC interface.
+   A stock CPC 464's built-in deck needs a compatible cassette adapter or
+   an actual recorded cassette; it has no Spectrum-style EAR socket. The
+   CPC 664/6128 needs an external recorder or a correctly wired compatible
+   tape-input lead/interface. Follow its wiring instructions, including
+   signal ground and any motor/remote-control requirements. Do not connect
+   an amplified speaker output or wire directly into the machine internally.
+2. For real tape, record the WAV at normal speed onto a good cassette using
+   a suitable recorder. Disable noise reduction, automatic level adjustment
+   where possible, and audio enhancement. Rewind the recording completely.
+3. Disable player EQ, spatial audio, normalization, crossfades and system
+   notification sounds. Use normal playback speed and moderate volume to
+   start. Avoid Bluetooth audio and lossy conversion; use the original WAV
+   over a wired connection. Digital full-scale pulses do not mean the
+   player's volume must be at maximum.
+4. On disk-equipped machines enter `|TAPE`, then enter `RUN""` (or `LOAD""`
+   and later `RUN`). At `Press PLAY then any key:`, start the deck/player
+   from the beginning and press a key. Keep the lead-in and all block pauses.
+   An external player may not obey the CPC's motor signal; do not let it run
+   past the opening pilot while the computer is still waiting for a key.
+5. If loading fails, rewind and retry with a different volume. Check the
+   cable/adapter and correct input, disable processing, and try `-wi`.
+   Do not trim pauses or accelerate the audio. Test a short program first
+   before recording a long one.
+
+The sample/edge tests check WAV against the native CDT waveform, including
+segment and block boundaries and the maximum program size. Original-ROM
+cassette checks currently play CDT pulses, not WAV samples. Neither proves
+analogue playback on physical hardware; no real-machine WAV verification is
+claimed.
 
 ### Cassette encoding
 

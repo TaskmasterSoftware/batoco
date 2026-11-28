@@ -180,7 +180,7 @@ function usageHelp($exitCode = 1) {
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output a WAV recording to play into the EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA).\n";
+    echo "        -w      output a WAV recording for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
@@ -313,7 +313,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
-// w=on                     : output a WAV recording to play into the machine's EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA)
+// w=on                     : output a WAV recording for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
@@ -996,10 +996,10 @@ define("WAV_ZX81_LEAD_SILENCE", 2.0);  //The ZX81 ROM leaves about 5 seconds, a 
 define("WAV_END_SILENCE", 1.0);        //Seconds of silence at the end of the recording
 define("WAV_TAPE_NAME_DEFAULT", "out.tap");
 
-function wavHeader($rate, $dataBytes)
+function wavHeader($rate, $dataBytes, $padData = false)
 {
     //8 bit unsigned mono PCM
-    return 'RIFF'.pack('V', 36 + $dataBytes).'WAVE'.'fmt '.pack('VvvVVvv', 16, 1, 1, $rate, $rate, 1, 8).'data'.pack('V', $dataBytes);
+    return 'RIFF'.pack('V', 36 + $dataBytes + ($padData ? $dataBytes % 2 : 0)).'WAVE'.'fmt '.pack('VvvVVvv', 16, 1, 1, $rate, $rate, 1, 8).'data'.pack('V', $dataBytes);
 }
 
 function wavOpen($filename, $rate, $invert)
@@ -1016,6 +1016,11 @@ function wavLevel(&$w, $seconds, $value)
 {
     $w['time'] += $seconds;
     $end = (int)round($w['time'] * $w['rate']);
+    wavHoldSamples($w, $end, $value);
+}
+
+function wavHoldSamples(&$w, $end, $value)
+{
     $count = $end - $w['samples'];
     if($count > 0)
     {
@@ -1025,11 +1030,12 @@ function wavLevel(&$w, $seconds, $value)
     }
 }
 
-function wavClose(&$w)
+function wavClose(&$w, $padData = false)
 {
     fwrite($w['fh'], $w['buffer']);
+    if($padData && $w['samples'] % 2) fwrite($w['fh'], "\0");
     fseek($w['fh'], 0);
-    fwrite($w['fh'], wavHeader($w['rate'], $w['samples']));
+    fwrite($w['fh'], wavHeader($w['rate'], $w['samples'], $padData));
     fclose($w['fh']);
 }
 
@@ -2272,7 +2278,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFormat == "TAP")
                 $parseOptions->outputFormat = "CPC";
             elseif($parseOptions->outputFormat != "RAW")
-                Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk) or cassette CDT (-cdt) output.");
+                Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk), cassette CDT (-cdt) or WAV (-w) output.");
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_CPC;
             break;
@@ -3929,6 +3935,7 @@ if($parseOptions->outputWav)
         Error("Choose either TZX (-z) or WAV (-w) output, not both.");
     switch($parseOptions->outputFormat)
     {
+        case "CPC":
         case "TAP":
         case "P81":
         case "LAMBDA":

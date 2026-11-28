@@ -172,6 +172,8 @@ try {
     $wavPath = $work . DIRECTORY_SEPARATOR . 'spectrum.wav';
     $wav = is_file($wavPath) ? file_get_contents($wavPath) : '';
     $check($wav !== '', 'Spectrum WAV file was created');
+    $check(hash('sha256', $wav) === '153f624acf36d93ead93e71bb130dcb3d420fbe34b11a600ca809826900eebf5',
+        'Spectrum WAV remains byte-identical to its pre-CPC-audio baseline');
     if ($wav !== '') {
         $check(substr($wav, 0, 4) === 'RIFF' && substr($wav, 8, 8) === "WAVEfmt ", 'WAV has a RIFF/WAVE header');
         $check(substr($wav, 36, 4) === 'data', 'WAV contains a data chunk');
@@ -398,6 +400,7 @@ try {
     $check(substr($namedDisk, 513, 11) === 'MY_LONG_BAS', 'CPC DSK normalizes and truncates its internal BAS name to eight characters');
 
     require __DIR__.'/cpc-cassette.php';
+    require __DIR__.'/cpc-wav.php';
 
     $cpcNumericInput = $writeFixture('cpc-numbers.bas', "10 PRINT 1,255,256,1.5\n20 GOTO 10\n");
     $result = $run(array($cpcNumericInput, '-m', 'CPC464', '-r', '-o', 'cpc-raw.bas'), $work);
@@ -694,6 +697,19 @@ try {
     }
     $response = $httpGet('input=sample.bas&m=C64&cdt=on&o=bad-tape.cdt');
     $check($response['status'] === 400 && !file_exists($work.'/bad-tape.cdt'), 'web mode rejects non-CPC cassette output');
+
+    $response = $httpGet('input=sample.bas&m=CPC464&w=on&wr=48000&wi=on&o=web-audio.bas');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-audio.wav') !== false,
+        'web mode accepts and reports CPC WAV output with rate and inversion');
+    $webAudio = file_get_contents($work.'/web-audio.wav');
+    $check(substr($webAudio, 0, 4) === 'RIFF' && unpack('Vrate', substr($webAudio, 24, 4))['rate'] === 48000
+        && ord($webAudio[44 + 96000]) === 0 && !file_exists($work.'/web-audio.bas'),
+        'web mode creates only the requested inverted 48000 Hz CPC WAV');
+    foreach (array('r=on', '3=on', 'z=on', 'cdt=on', 'dsk=on', 'd=on', 'dn=LABEL', 'wr=7999', 'wr=192001') as $conflict) {
+        $response = $httpGet('input=sample.bas&m=CPC464&w=on&'.$conflict.'&o=bad-audio.wav');
+        $check($response['status'] === 400 && !file_exists($work.'/bad-audio.wav'),
+            'web mode rejects CPC WAV conflict '.$conflict);
+    }
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

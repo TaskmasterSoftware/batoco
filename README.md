@@ -52,6 +52,9 @@ php batoco.php input.bas -m CPC6128 -dsk -o demo.dsk
 
 # Create a cassette image for a stock CPC 464 (no AMSDOS required)
 php batoco.php input.bas -m CPC464 -cdt -o demo.cdt
+
+# Create audio for a real CPC cassette machine (no CDT conversion needed)
+php batoco.php input.bas -m CPC464 -w -o demo.wav
 ```
 
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
@@ -174,7 +177,7 @@ characters replaced by `_`, truncated to eight characters, plus `.BAS`;
 `-n` does not change CPC filenames. The output extension is changed to `.dsk`
 (default `out.dsk`). Do not combine `-dsk` with `-r`, `-d`, `-w`, `-z`, `-3`
 or C64 disk labels (`-dn`). The CPC 464 needs a disk expansion with AMSDOS;
-stock cassette-only machines can use `-cdt` instead.
+stock cassette-only machines can use `-cdt` or WAV audio (`-w`) instead.
 
 `-cdt` (`cdt=on` in web mode) creates just one native `.cdt` cassette image,
 defaulting to `out.cdt`. It works with all three CPC profiles and does not need
@@ -185,6 +188,28 @@ rewind, enter `RUN""`, start playback, and press a key at the PLAY prompt.
 On disk-equipped models, enter `|TAPE` first. Do not combine `-cdt` with `-r`,
 `-dsk`, `-d`, `-w`, `-z`, `-3`, or `-dn`. A `.cdt` extension alone does not
 select cassette output. This is an emulator tape image, not a WAV audio file.
+
+`-w` (`w=on` in web mode) explicitly selects CPC cassette WAV audio instead.
+It writes only `out.wav` by default, with the same native records, internal
+filename rules, timings and checksums as CDT. All three CPC profiles support
+it. The WAV is unsigned 8-bit mono PCM at 44100 Hz, with signal levels 0/255
+and silence at 128. Set `-wr 48000` (8000–192000 accepted) to change the
+sample rate, or `-wi` to invert the signal. A `.wav` extension alone does not
+enable audio. Do not combine `-w` with `-cdt`, `-r`, `-dsk`, `-d`, `-z`,
+`-3`, or `-dn`.
+
+For physical playback, use a suitable cassette adapter with a stock 464's
+built-in deck, or a correctly wired CPC tape-input lead and compatible
+recorder/input on other models. Connect the player's headphone/line output,
+not a speaker-level output; a stock 464 has no Spectrum-style EAR socket.
+Enter `|TAPE` first on disk-equipped CPCs, then `RUN""`. At the PLAY prompt,
+start the deck/player from the beginning and press a key. Play at normal
+speed with EQ, sound enhancement, volume normalization and notification
+sounds disabled. Start at moderate volume and adjust if loading fails;
+try `-wi` if needed. Keep the full two-second lead-in and all pauses.
+See [CPC physical playback instructions](documentation/CPC-support.md#physical-wav-playback)
+for recording to tape and troubleshooting. Automated digital checks do not
+prove loading through a real machine's analogue cassette circuitry.
 BASIC 1.1-only commands and functions are rejected for the
 CPC 464 profile. See [detailed CPC format and token notes](documentation/CPC-support.md).
 

@@ -516,13 +516,13 @@ function cpcCassetteRecord($data, $sync, $pause)
         $record .= $segment.cpcCassetteCrc($segment);
     }
     $record .= str_repeat("\xFF", 4); // Firmware's 32-one-bit trailer.
-    // TZX/CDT turbo block, timings in 3.5 MHz ticks, approximately 1000 baud.
-    // 2048 pilot one-bits (4096 pulses), then one zero-bit and sync byte.
-    return "\x11".pack("v6Cv", 2333, 1166, 1166, 1166, 2333, 4096, 8, $pause)
-        .substr(pack("V", strlen($record)), 0, 3).$record;
+    // Shared by CDT and WAV. Durations are 3.5 MHz ticks, not CPC cycles.
+    return array("pilot" => 2333, "sync1" => 1166, "sync2" => 1166,
+        "zero" => 1166, "one" => 2333, "count" => 4096,
+        "pause" => $pause, "data" => $record);
 }
 
-function cpcBuildCdt($program, $filename)
+function cpcCassetteRecords($program, $filename)
 {
     // Cassette names are 16 bytes, not AMSDOS 8.3 names. Keep a predictable,
     // typeable ASCII basename; the BASIC file type is carried separately.
@@ -530,7 +530,6 @@ function cpcBuildCdt($program, $filename)
     $name = preg_replace('/[^A-Z0-9_-]/', '_', $name);
     $name = str_pad(substr($name, 0, 16), 16, "\0");
     $length = strlen($program);
-    $image = "ZXTape!\x1A\x01\x14"."\x20".pack("v", 2000);
     for($offset = 0, $block = 1; $offset < $length; $offset += 2048, $block++)
     {
         $data = substr($program, $offset, 2048);
@@ -539,18 +538,62 @@ function cpcBuildCdt($program, $filename)
         $header .= pack("vvCvv", strlen($data), 0x0170 + $offset,
             $block === 1 ? 0xFF : 0, $length, 0);
         $header = str_pad($header, 64, "\0");
-        $image .= cpcCassetteRecord($header, 0x2C, 1000);
-        $image .= cpcCassetteRecord($data, 0x16, 2500);
+        yield cpcCassetteRecord($header, 0x2C, 1000);
+        yield cpcCassetteRecord($data, 0x16, 2500);
     }
+}
+
+function cpcBuildCdt($program, $filename)
+{
+    $image = "ZXTape!\x1A\x01\x14"."\x20".pack("v", 2000);
+    foreach(cpcCassetteRecords($program, $filename) as $record)
+        $image .= "\x11".pack("v6Cv", $record["pilot"], $record["sync1"],
+            $record["sync2"], $record["zero"], $record["one"], $record["count"],
+            8, $record["pause"]).substr(pack("V", strlen($record["data"])), 0, 3).$record["data"];
     return $image;
+}
+
+function cpcWriteWav($program, $filename, $rate, $invert)
+{
+    // Stream unsigned 8-bit mono PCM; cumulative timing avoids pulse-rounding drift.
+    $w = wavOpen($filename, $rate, $invert);
+    $ticks = 0;
+    $hold = function($duration, $value) use (&$w, &$ticks) {
+        $ticks += $duration;
+        // Integer rounding keeps exact half-sample edges deterministic.
+        wavHoldSamples($w, intdiv($ticks * $w["rate"] + 1750000, 3500000), $value);
+    };
+    $hold(7000000, $w["mid"]);
+    foreach(cpcCassetteRecords($program, $filename) as $record)
+    {
+        $level = true;
+        $pulse = function($ticks) use (&$w, &$level, $hold) {
+            $hold($ticks, $level ? $w["high"] : $w["low"]);
+            $level = !$level;
+        };
+        for($i = 0; $i < $record["count"]; $i++) $pulse($record["pilot"]);
+        $pulse($record["sync1"]);
+        $pulse($record["sync2"]);
+        for($i = 0; $i < strlen($record["data"]); $i++)
+            for($bit = 7; $bit >= 0; $bit--)
+            {
+                $duration = (ord($record["data"][$i]) & (1 << $bit)) ? $record["one"] : $record["zero"];
+                $pulse($duration);
+                $pulse($duration);
+            }
+        // Hold the final pulse's opposite level for 1 ms before returning to silence.
+        $hold(3500, $level ? $w["high"] : $w["low"]);
+        $hold(($record["pause"] - 1) * 3500, $w["mid"]);
+    }
+    wavClose($w, true);
 }
 
 function writeCpcOutputs($basicLines, &$parseOptions)
 {
     if(count($parseOptions->varSpecs) > 0)
         Error("#!basic-vars:, #!basic-dim: and #!basic-array: are not supported for CPC BASIC output.");
-    if($parseOptions->outputPlus3DOSFileMode || $parseOptions->outputTZX || $parseOptions->outputWav || $parseOptions->outputD64)
-        Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk) or cassette CDT (-cdt) output.");
+    if($parseOptions->outputPlus3DOSFileMode || $parseOptions->outputTZX || $parseOptions->outputD64)
+        Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk), cassette CDT (-cdt) or WAV (-w) output.");
     if($parseOptions->parseREM)
         Error("The -f option is not available for CPC BASIC output; REM text is preserved literally.");
     if($parseOptions->commodoreSwapCase)
@@ -565,6 +608,15 @@ function writeCpcOutputs($basicLines, &$parseOptions)
         echo "Using ".$profile["name"]." Locomotive BASIC ".$profile["basic"].PHP_EOL;
     $program = cpcEncodeProgram($basicLines, $profile);
     $filename = changeExtension($parseOptions->outputFilename, "bas");
+    if($parseOptions->outputWav)
+    {
+        $filename = changeExtension($filename, "wav");
+        cpcWriteWav($program, $filename, $parseOptions->wavRate, $parseOptions->wavInvert);
+        $parseOptions->outputFilename = $filename;
+        $parseOptions->outputFiles = array($filename);
+        echo "Done: wrote ".$filename.".".PHP_EOL;
+        return;
+    }
     $output = $parseOptions->outputRawFileMode ? $program : cpcBuildAmsdosHeader($program, $filename).$program;
     if($parseOptions->outputDsk)
     {
