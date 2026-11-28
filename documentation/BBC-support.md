@@ -10,10 +10,14 @@ that program in an Acorn cassette-file format with 256-byte blocks, XMODEM CRCs,
 standard 1200-baud 8N1 data chunks, and a UEF target-machine hint.
 
 The cassette filenames default to the requested output basename, truncated to
-ten characters. `-n` can set a different cassette filename. The default load
-and execution addresses are `$1900` for BBC Micro Model B and Master, and
-`$0E00` for Electron. The BBC Micro profile explicitly represents the common
-Model B / BASIC II target, not the 16K Model A.
+ten characters. `-n` can set a different cassette filename. Names are stored in
+uppercase; letters, digits, spaces, underscores, and hyphens are retained,
+other characters are removed, and names longer than ten characters are
+truncated. If filtering leaves the name empty, it defaults to `PROGRAM`. When
+loading a truncated name, use the ten-character name stored on tape. The
+default load and execution addresses are `$1900` for BBC Micro Model B and
+Master, and `$0E00` for Electron. The BBC Micro profile explicitly represents
+the common Model B / BASIC II target, not the 16K Model A.
 
 Source must use increasing numbered lines from 0 to 32767. Each tokenized line
 must fit the BBC 255-byte record limit. ASCII keywords are matched
@@ -69,6 +73,38 @@ For jsbeeb, select the matching model, open the media window, and attach the
 In each emulator, type the commands above and confirm `BBC UEF OK` appears.
 jsbeeb logs that it skips chunk `0005` (the target-machine hint), but it still
 loads and runs the BBC Micro and Master tapes.
+
+### Named cassette load check
+
+To give the same test program a custom tape filename, pass `-n`. For example,
+these commands create three tapes whose stored name is `NAMETEST01`:
+
+```sh
+php batoco.php smoke.bas -m BBCMICRO -n NAMETEST01 -o micro-named.bbc
+php batoco.php smoke.bas -m BBCMASTER -n NAMETEST01 -o master-named.bbc
+php batoco.php smoke.bas -m ELECTRON -n NAMETEST01 -o electron-named.bbc
+```
+
+Attach each `.uef` to the cassette and enter:
+
+```basic
+*TAPE
+CHAIN "NAMETEST01"
+```
+
+The ten-character limit is applied to the stored cassette name. For example,
+`-n BBCNAMESLONG` stores `BBCNAMESLO`; select that exact name with
+`CHAIN "BBCNAMESLO"`. The same check can be generated for all three models:
+
+```sh
+php batoco.php smoke.bas -m BBCMICRO -n BBCNAMESLONG -o micro-truncated.bbc
+php batoco.php smoke.bas -m BBCMASTER -n BBCNAMESLONG -o master-truncated.bbc
+php batoco.php smoke.bas -m ELECTRON -n BBCNAMESLONG -o electron-truncated.bbc
+```
+
+Both `NAMETEST01` and the truncated `BBCNAMESLO` name loaded and ran the sample
+program on BBC Micro Model B and BBC Master 128 in jsbeeb, and on Acorn Electron
+in Electroniq. Each run printed `BBC UEF OK` and returned to the BASIC prompt.
 
 Later planned platform families are Amstrad CPC, MSX, Atari 8-bit, Acorn, and
 Apple, in that order.

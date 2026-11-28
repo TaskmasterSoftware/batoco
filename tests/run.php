@@ -501,6 +501,40 @@ try {
             $check($block['load'] === $address && $block['exec'] === $address, $label . ' tape block uses its model load/exec address');
             $check($block['flag'] === 0x80, $label . ' marks the final tape block');
         }
+
+        foreach (array(
+            array('custom', 'NAMETEST01', 'NAMETEST01'),
+            array('truncated', 'BBCNAMESLONG', 'BBCNAMESLO')
+        ) as $nameCase) {
+            list($caseName, $requestedName, $expectedName) = $nameCase;
+            $namedBase = $base . '-' . $caseName . '-name';
+            $result = $run(
+                array($input, '-m', $machine, '-n', $requestedName, '-o', $namedBase . '.bbc'),
+                $work
+            );
+            $check($result['status'] === 0, $label . ' accepts the ' . $caseName . ' cassette filename');
+            $namedUef = $readUef($namedBase . '.uef');
+            $namedDataChunks = array_values(array_filter($namedUef['chunks'], function ($chunk) {
+                return $chunk['id'] === 0x0100;
+            }));
+            $check(count($namedDataChunks) === 1, $label . ' named cassette has one data block');
+            if (count($namedDataChunks) === 1) {
+                $namedBlock = $inspectBbcBlock($namedDataChunks[0]['data']);
+                $check($namedBlock['valid'], $label . ' ' . $caseName . ' cassette block CRCs are valid');
+                if (!$namedBlock['valid']) {
+                    continue;
+                }
+                $check(
+                    $namedBlock['filename'] === $expectedName,
+                    $label . ' stores the ' . $caseName . ' cassette name as ' . $expectedName
+                );
+                $check($namedBlock['data'] === $bbcExpected, $label . ' ' . $caseName . ' cassette contains the program');
+                $check(
+                    $namedBlock['load'] === $address && $namedBlock['exec'] === $address,
+                    $label . ' ' . $caseName . ' cassette keeps its model load/exec address'
+                );
+            }
+        }
     }
 
     $masterAlias = $run(array($input, '-m', 'BBC Master', '-o', 'bbc-master-alias.uef'), $work);
