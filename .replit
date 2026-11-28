@@ -37,3 +37,7 @@ args = "python3 tests/cpc-emulator.py"
 
 [workflows.workflow.metadata]
 isValidation = true
+
+[nix]
+channel = "stable-25_05"
+packages = ["vice"]
