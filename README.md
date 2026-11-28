@@ -2,7 +2,7 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, and BBC BASIC II/IV.
+Commodore BASIC dialects, BBC BASIC II/IV, and Amstrad CPC Locomotive BASIC.
 
 ## Requirements
 
@@ -18,8 +18,9 @@ The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMICRO`,
-`BBCMASTER`, or `ELECTRON`. `VIC-20`, `PLUS/4`, `BBC`, `BBC Micro`,
-`BBC Master`, `Master 128`, and `Acorn Electron` are also accepted.
+`BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, or `CPC6128`. `VIC-20`,
+`PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
+and the CPC model numbers `464`, `664`, and `6128` are also accepted.
 
 Examples:
 
@@ -42,11 +43,17 @@ php batoco.php input.bas -m C64 -d -o demo.prg
 
 # Create a tokenized BBC BASIC file and UEF tape image
 php batoco.php input.bas -m BBCMICRO -o demo.bbc
+
+# Create a tokenized CPC BASIC file with an AMSDOS header
+php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
 ```
 
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
 (Acorn cassette tape image). Use `-n` to set the filename stored inside the
 UEF image; otherwise the output name is used.
+
+CPC output creates one tokenized `.bas` file with an AMSDOS header. Use `-r`
+for the headerless tokenized program data.
 
 ## Commodore profiles
 
@@ -106,7 +113,8 @@ They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
 output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
 programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
-options; and web mode input/output filename restrictions.
+options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers, and
+raw tokenized output; and web mode input/output filename restrictions.
 
 ## BBC profiles
 
@@ -126,7 +134,21 @@ ASCII; use full BBC keywords or their dot abbreviations.
 See [detailed BBC output and format notes](documentation/BBC-support.md).
 
 Other 1980s microcomputer targets remain out of scope for this stage. The
-agreed next-platform order is Amstrad CPC, MSX, Atari 8-bit, Acorn, then Apple.
+agreed next-platform order is MSX, Atari 8-bit, Acorn, then Apple.
+
+## Amstrad CPC profiles
+
+| Machine option | Locomotive BASIC | Target |
+| --- | --- | --- |
+| `CPC464` | 1.0 | CPC 464 |
+| `CPC664` | 1.1 | CPC 664 |
+| `CPC6128` | 1.1 | CPC 6128 |
+
+The default output is a standard tokenized CPC `.BAS` program wrapped in a
+128-byte AMSDOS header, ready to add to a disk image. The headerless tokenized
+program can be written with `-r`; BATOCO does not create DSK disk images or
+cassette/CDT images. BASIC 1.1-only commands and functions are rejected for the
+CPC 464 profile. See [detailed CPC format and token notes](documentation/CPC-support.md).
 
 ## BASIC source notes
 

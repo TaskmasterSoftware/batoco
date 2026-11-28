@@ -269,6 +269,85 @@ try {
     $check(strpos($c128Prg, "\xDE\x20\x32") !== false, 'C128 BASIC 7.0 GRAPHIC uses its single-byte token');
     $check(strpos($c128Prg, "\xCE\x02\x28\x31\x29") !== false, 'C128 BASIC 7.0 POT uses a two-byte function token');
 
+    $cpcSample = $writeFixture(
+        'cpc-sample.bas',
+        "10 REM Hello\n20 PRINT \"Hello World!\"\n"
+    );
+    $cpcExpected = "\x0C\x00\x0A\x00\xC5 Hello\x00"
+        . "\x15\x00\x14\x00\xBF \"Hello World!\"\x00\x00\x00";
+    foreach (array(
+        'CPC 464' => 'CPC464',
+        'CPC 664' => 'CPC664',
+        'CPC 6128' => 'CPC6128'
+    ) as $label => $machine) {
+        $output = strtolower(str_replace(' ', '-', $label)) . '.bas';
+        $result = $run(array($cpcSample, '-m', $machine, '-o', $output), $work);
+        $check($result['status'] === 0, $label . ' BASIC conversion succeeds');
+        $filePath = $work . DIRECTORY_SEPARATOR . $output;
+        $file = is_file($filePath) ? file_get_contents($filePath) : '';
+        $check(strlen($file) === 128 + strlen($cpcExpected), $label . ' writes an AMSDOS header and tokenized BASIC program');
+        if ($file !== '') {
+            $header = substr($file, 0, 128);
+            $payload = substr($file, 128);
+            $check($payload === $cpcExpected, $label . ' emits CPC line records and keyword tokens');
+            $check(
+                substr($header, 1, 8) === str_pad(strtoupper(str_replace('.bas', '', $output)), 8, ' '),
+                $label . ' AMSDOS header uses an uppercase, padded filename'
+            );
+            $check(substr($header, 9, 3) === 'BAS', $label . ' AMSDOS header marks a BASIC file');
+            $check($header[18] === "\0", $label . ' AMSDOS header uses BASIC file type zero');
+            $check(substr($header, 21, 2) === pack('v', 0x0170), $label . ' AMSDOS header records the standard BASIC load address');
+            $headerSum = 0;
+            for ($i = 0; $i < 67; $i++) {
+                $headerSum = ($headerSum + ord($header[$i])) & 0xFFFF;
+            }
+            $check(substr($header, 67, 2) === pack('v', $headerSum), $label . ' AMSDOS header checksum is valid');
+        }
+    }
+
+    $cpcNumericInput = $writeFixture('cpc-numbers.bas', "10 PRINT 1,255,256,1.5\n20 GOTO 10\n");
+    $result = $run(array($cpcNumericInput, '-m', 'CPC464', '-r', '-o', 'cpc-raw.bas'), $work);
+    $check($result['status'] === 0, 'CPC raw tokenized output succeeds');
+    $cpcRaw = is_file($work . DIRECTORY_SEPARATOR . 'cpc-raw.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'cpc-raw.bas')
+        : '';
+    $cpcNumbersExpected = "\x16\x00\x0A\x00\xBF \x0F,\x19\xFF,\x1A\x00\x01,\x1F\x00\x00\x00\x40\x81\x00"
+        . "\x0A\x00\x14\x00\xA0 \x1E\x0A\x00\x00\x00\x00";
+    $check($cpcRaw === $cpcNumbersExpected, 'CPC raw output exactly matches native numeric and line-reference encodings');
+    $check(strpos($cpcRaw, "\xBF \x0F,\x19\xFF,\x1A\x00\x01,\x1F") !== false, 'CPC numeric constants use native compact encodings');
+    $check(strpos($cpcRaw, "\xA0 \x1E\x0A\x00") !== false, 'CPC GOTO references use native line-number tokens');
+
+    $cpcDecInput = $writeFixture('cpc-basic10-dec.bas', "10 PRINT DEC$((1))\n");
+    $result = $run(array($cpcDecInput, '-m', 'CPC464', '-r', '-o', 'cpc-basic10-dec-output.bas'), $work);
+    $cpcDec = is_file($work . DIRECTORY_SEPARATOR . 'cpc-basic10-dec-output.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'cpc-basic10-dec-output.bas')
+        : '';
+    $check($result['status'] === 0 && strpos($cpcDec, "\xFF\x72") !== false, 'CPC 464 retains its BASIC 1.0 DEC$ token');
+
+    $cpc11Input = $writeFixture('cpc-basic11.bas', "10 FILL 1:PRINT COPYCHR$(#)\n");
+    $result = $run(array($cpc11Input, '-m', 'CPC664', '-o', 'cpc-basic11-output.bas'), $work);
+    $check($result['status'] === 0, 'CPC 664 accepts BASIC 1.1 keywords');
+    $cpc11 = is_file($work . DIRECTORY_SEPARATOR . 'cpc-basic11-output.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'cpc-basic11-output.bas')
+        : '';
+    $check(strpos($cpc11, "\xDD \x0F") !== false, 'BASIC 1.1 FILL uses its model token');
+    $check(strpos($cpc11, "\xFF\x7E") !== false, 'BASIC 1.1 COPYCHR$ uses its extended token');
+    $result = $run(array($cpc11Input, '-m', 'CPC464', '-o', 'cpc-basic10-invalid.bas'), $work);
+    $check($result['status'] === 2, 'CPC 464 rejects BASIC 1.1-only keywords');
+    $check(strpos($result['output'], 'does not support FILL') !== false, 'BASIC version mismatch identifies the unsupported command');
+
+    $cpcCommentsInput = $writeFixture('cpc-comments.bas', "10 ' first:PRINT 1\n20 ON ERROR GO TO 10\n");
+    $result = $run(array($cpcCommentsInput, '-m', 'CPC6128', '-r', '-o', 'cpc-comments-output.bas'), $work);
+    $cpcComments = is_file($work . DIRECTORY_SEPARATOR . 'cpc-comments-output.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'cpc-comments-output.bas')
+        : '';
+    $check($result['status'] === 0, 'CPC apostrophe comments and ON ERROR syntax convert');
+    $check(strpos($cpcComments, "\xC0 first\x01\xBF") !== false, 'CPC apostrophe comments use the REM token and colon separator');
+    $check(strpos($cpcComments, "\xB4\x1E\x0A\x00") !== false, 'CPC ON ERROR GO TO uses its combined token');
+
+    $cpcAlias = $run(array($cpcSample, '-m', '464', '-o', 'cpc-alias.bas'), $work);
+    $check($cpcAlias['status'] === 0, 'CPC model number is accepted as a machine alias');
+
     $bbcExpected = "\x0D\x00\x0A\x0A\xF1\x20\x22HI\x22"
         . "\x0D\x00\x14\x0A\xE5\x20\x8D\x54\x4A\x40\x0D\xFF";
     foreach (array(
@@ -407,7 +486,8 @@ try {
     $check(strpos($result['output'], 'Unknown control code') !== false, 'unknown C64 control code reports a useful error');
 
     if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -475,6 +555,14 @@ try {
         'web mode reports both BBC output files'
     );
     $check(is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.bbc') && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.uef'), 'web mode writes both BBC output formats');
+
+    $response = $httpGet('input=sample.bas&m=CPC6128&o=web-cpc.bas');
+    $check($response['status'] === 200, 'web mode accepts a CPC 6128 profile');
+    $check(strpos($response['body'], 'OK: wrote web-cpc.bas') !== false, 'web mode reports its CPC BASIC output');
+    $webCpc = is_file($work . DIRECTORY_SEPARATOR . 'web-cpc.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'web-cpc.bas')
+        : '';
+    $check(substr($webCpc, 0, 9) === "\0WEB-CPC ", 'web mode writes a CPC file with its AMSDOS filename');
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');
