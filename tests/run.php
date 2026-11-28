@@ -366,10 +366,31 @@ try {
         $machineChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
             return $chunk['id'] === 0x0005;
         }));
+        $chunkIds = array_map(function ($chunk) {
+            return $chunk['id'];
+        }, $uef['chunks']);
+        $carrierChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0111;
+        }));
+        $trailerChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0110;
+        }));
         $dataChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
             return $chunk['id'] === 0x0100;
         }));
         $check($uef['header'] === "UEF File!\0\x0A\x00", $label . ' UEF has the standard header');
+        $check(
+            $chunkIds === array(0x0000, 0x0005, 0x0111, 0x0100, 0x0110, 0x0116),
+            $label . ' UEF orders origin, model hint, carrier, data, trailer, and pause chunks'
+        );
+        $check(
+            count($carrierChunks) === 1 && $carrierChunks[0]['data'] === pack('v2', 4, 11996),
+            $label . ' UEF has the standard carrier and dummy-byte chunk'
+        );
+        $check(
+            count($trailerChunks) === 1 && $trailerChunks[0]['data'] === pack('v', 12000),
+            $label . ' UEF has a trailing carrier tone'
+        );
         $check(
             count($machineChunks) === 1 && $machineChunks[0]['data'] === chr($targetHint),
             $label . ' UEF identifies the correct target machine'

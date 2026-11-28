@@ -22,6 +22,54 @@ literal bytes. BBC BASIC II/IV keyword tokens, pseudo-variables, dot
 abbreviations, and packed line-number references are supported. Non-ASCII
 source characters are rejected because BBC text is 7-bit.
 
+## Emulator smoke test
+
+The regression suite checks the UEF chunk order, carrier and data chunks, block
+fields, and CRCs. Save this sample program as `smoke.bas`, then convert it once
+for each profile:
+
+```basic
+10 PRINT "BBC UEF OK"
+20 END
+```
+
+```sh
+php batoco.php smoke.bas -m BBCMICRO -o micro.bbc
+php batoco.php smoke.bas -m BBCMASTER -o master.bbc
+php batoco.php smoke.bas -m ELECTRON -o electron.bbc
+```
+
+Each command writes both a `.bbc` program and a `.uef` tape. Attach or open the
+corresponding `.uef` in a UEF-capable emulator, then enter:
+
+```basic
+*TAPE
+CHAIN ""
+```
+
+For the Electron profile, the load/execute address is `$0E00`. If the emulator
+does not set that `PAGE` address by default, enter `PAGE=&E00` before
+`CHAIN ""`.
+
+### Smoke-test results
+
+The sample program printed `BBC UEF OK` and returned to the BASIC prompt in
+these emulators:
+
+- **BBC Micro / BASIC II:** loaded the BBC Micro UEF on the BBC B model at
+  `$1900` in [jsbeeb](https://bbc.xania.org/).
+- **BBC Master / BASIC IV:** loaded the BBC Master UEF on the Master 128 model
+  at `$1900` in [jsbeeb](https://bbc.xania.org/).
+- **Electron / BASIC II:** loaded the Electron UEF on the Acorn Electron model
+  at `$0E00` in [Electroniq](https://0xC0DE6502.github.io/electroniq/).
+
+For jsbeeb, select the matching model, open the media window, and attach the
+`.uef` file to the cassette. For Electroniq, use **File > Insert** to attach
+`electron.uef`; its standard Electron BASIC starts with `PAGE` at `$0E00`.
+In each emulator, type the commands above and confirm `BBC UEF OK` appears.
+jsbeeb logs that it skips chunk `0005` (the target-machine hint), but it still
+loads and runs the BBC Micro and Master tapes.
+
 Later planned platform families are Amstrad CPC, MSX, Atari 8-bit, Acorn, and
 Apple, in that order.
 
