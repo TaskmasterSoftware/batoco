@@ -546,6 +546,10 @@ def run_damaged_cassette_cases():
 
 def main():
     prepare()
+    if sys.argv[1:] == ["--wav-motor"]:
+        subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-motor"],
+                       check=True, timeout=30)
+        return
     if sys.argv[1:] == ["--damaged-tapes"]:
         run_damaged_cassette_cases()
         return
@@ -553,7 +557,9 @@ def main():
         run_cassette_filename_cases()
         return
     if sys.argv[1:]:
-        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names]")
+        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names|--wav-motor]")
+    subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-motor"],
+                   check=True, timeout=30)
     run_cassette_filename_cases()
     run_damaged_cassette_cases()
     run_disk_filename_cases()

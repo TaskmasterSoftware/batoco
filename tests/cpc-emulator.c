@@ -102,6 +102,97 @@ static void tape_tick(void) {
     tape_pos += 4;
 }
 
+/* Deck-only regression: no CPU ticks, ROMs, loader or WAV parser involved.
+ * The independent oracle uses total motor-on time, not the deck accumulator.
+ * Check every tick so a lost edge followed by an extra edge cannot cancel out.
+ */
+static bool check_wav_deck_state(uint64_t active_ticks, const size_t *edges,
+                                bool inverted, const char *stage) {
+    uint64_t elapsed = active_ticks * wav_rate;
+    size_t position = (size_t)(elapsed / 4000000);
+    uint32_t phase = (uint32_t)(elapsed % 4000000);
+    bool level = wav_samples[position] >= 128;
+    if (wav_pos == position && wav_clock == phase
+            && wav_edges == edges[position] && tape_level == level
+            && cassette_input() == level) return true;
+    fprintf(stderr, "WAV deck %s rate=%u inverted=%d active_ticks=%llu: "
+            "position=%zu/%zu phase=%u/%u edges=%zu/%zu PB7=%d/%d\n",
+            stage, wav_rate, inverted, (unsigned long long)active_ticks,
+            wav_pos, position, wav_clock, phase, wav_edges, edges[position],
+            cassette_input(), level);
+    return false;
+}
+
+static int check_wav_motor_gate(void) {
+    /* Include both threshold-adjacent values and repeated levels, so advancing
+     * a sample is not synonymous with producing an edge. Inversion swaps high
+     * and low exactly, including the 127/128 midpoint pair.
+     */
+    static const unsigned char normal[] = {
+        0, 0, 127, 128, 255, 128, 127, 0,
+        255, 0, 255, 0, 128, 127, 127, 128,
+        128, 128, 0, 0, 0, 255, 255, 255,
+        127, 128, 127, 128, 0, 255, 0, 255
+    };
+    static const uint32_t rates[] = {22050, 44100, 48000};
+    static const unsigned pauses[] = {1, 7, 97, 1003};
+    unsigned char samples[sizeof(normal)];
+    size_t edges[sizeof(normal)];
+    for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
+        for (unsigned inverted = 0; inverted < 2; inverted++) {
+            for (size_t i = 0; i < sizeof(samples); i++) {
+                samples[i] = inverted ? 255 - normal[i] : normal[i];
+                edges[i] = i ? edges[i - 1]
+                    + ((samples[i] >= 128) != (samples[i - 1] >= 128)) : 0;
+            }
+            wav_samples = samples;
+            wav_size = sizeof(samples);
+            wav_rate = rates[r];
+            wav_pos = wav_clock = wav_edges = 0;
+            tape_active = true;
+            tape_level = samples[0] >= 128;
+            cpc.ppi.pins = I8255_PC4;
+            /* Stop at the last real sample, leaving EOF semantics separate.
+             * A stop before EVERY active tick includes fractional mid-sample,
+             * immediately pre-edge and immediately post-edge motor changes.
+             */
+            uint64_t end = ((wav_size - 1) * 4000000ULL + wav_rate - 1) / wav_rate;
+            size_t fractional_high = 0, fractional_low = 0, resumed_edges = 0;
+            for (uint64_t ticks = 0; ticks < end; ticks++) {
+                if (!check_wav_deck_state(ticks, edges, inverted, "before stop")) return 1;
+                if (wav_clock) {
+                    if (cassette_input()) fractional_high++;
+                    else fractional_low++;
+                }
+                cpc.ppi.pins &= ~I8255_PC4;
+                unsigned pause = pauses[ticks % (sizeof(pauses) / sizeof(pauses[0]))];
+                for (unsigned off = 0; off < pause; off++) {
+                    tape_tick();
+                    if (!check_wav_deck_state(ticks, edges, inverted, "stopped")) return 1;
+                }
+                size_t previous_edges = wav_edges;
+                cpc.ppi.pins |= I8255_PC4;
+                /* Switching the gate itself must not move the sample clock. */
+                if (!check_wav_deck_state(ticks, edges, inverted, "gate reopened")) return 1;
+                tape_tick();
+                if (!check_wav_deck_state(ticks + 1, edges, inverted, "resumed")) return 1;
+                resumed_edges += wav_edges - previous_edges;
+            }
+            if (!fractional_high || !fractional_low || resumed_edges != edges[wav_size - 1]
+                    || !resumed_edges) {
+                fprintf(stderr, "WAV motor-gate fixture did not exercise fractional "
+                        "high/low stops and resumed edges\n");
+                return 1;
+            }
+            printf("PASS: WAV motor gate rate=%u %s: %llu pauses, %zu edges; "
+                   "sample position, fractional phase and PB7 preserved\n",
+                   wav_rate, inverted ? "inverted" : "normal",
+                   (unsigned long long)end, resumed_edges);
+        }
+    }
+    return 0;
+}
+
 /* Observe the firmware TXT OUTPUT entry; do not alter CPU execution. */
 static void trace(void *unused, uint64_t pins) {
     (void) unused;
@@ -232,6 +323,7 @@ static bool check_664_mapping(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--check-wav-motor")) return check_wav_motor_gate();
     if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
         fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME|--tape-filename CASSETTE-NAME]\n");
