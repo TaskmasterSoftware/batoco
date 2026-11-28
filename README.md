@@ -1,71 +1,106 @@
-# batoco
-[Ba]sic [To] [Co]de
-A PHP clone of zmakebas
+# BATOCO
 
-The PHP file can be called from the commandline in Windows via
- 
-<path to PHP install> batoco.PHP <input file name>
- 
-e.g. c:\PHP\PHP batoco.PHP .\Test_Files\GOTO_Test_Labels.bas -v -L -n GTO-TEST -o GOTOTestPHP.tap
- 
-In unix you should be able to just run batoco.PHP
- 
-e.g. batoco.PHP .\Test_Files\GOTO_Test_Labels.bas -v -L -n GTO-TEST -o GOTOTestPHP.tap
- 
-It can also be called via a URL using POST or GET to send the arguments
- 
-e.g. http://localhost/batoco.php?input=.\Test_Files\ZMAKEBAS_Test_Labels.bas&l=on&n=ZMB-TEST&o=ZMAKEBASTestPHP.tap
- 
-It is functionally equivalent to zmakebas.c though it is mostly written from scratch. It has all the extra features, like labels and shortcuts to embed UDGs.
- 
-It supports these options from the commandline though some are currently non-functional
- 
-    //Other supported parameters are
-    // v=on                     : Turns verbose mode on
-    // a=<autostartline>        : Sets the line number to auto run the program from
-    // i=<IncrementInterval>"   : In labels mode, set line number incr. (default 2).\n";
-    // l=on                     : use labels rather than line numbers.\n";
-    // n=<Filename>             : set Spectrum filename (to be given in tape header).";
-    // o=<OutputFilename>       : specify output file (default",DEFAULT_OUTPUT,").\n";
-    // p=on                     : output .p instead (set ZX81 mode).\n";
-    // r=on                     : output raw headerless file (default is .tap file).\n";
-    // 3=on                     : output a +3DOS compatible file (default is .tap file).\n";
-    // s=<StartNumber>          : in labels mode, set starting line number ";
-    // m=<Machine>              : Select machine to output for from ZX80,ZX81,Lambda,Timex,Spectrum,Plus3
- 
-and these via URL
- 
-    // v=on                     : Turns verbose mode on
-    // a=<autostartline>        : Sets the line number to auto run the program from
-    // i=<IncrementInterval>"   : In labels mode, set line number incr. (default 2).\n";
-    // l=on                     : use labels rather than line numbers.\n";
-    // n=<Filename>             : set Spectrum filename (to be given in tape header).";
-    // o=<OutputFilename>       : specify output file (default",DEFAULT_OUTPUT,").\n";
-    // p=on                     : output .p instead (set ZX81 mode).\n";
-    // r=on                     : output raw headerless file (default is .tap file).\n";
-    // 3=on                     : output a +3DOS compatible file (default is .tap file).\n";
-    // s=<StartNumber>          : in labels mode, set starting line number ";
-    // input=<Input filename>   : Name of the file to read and convert;
-    // m=<Machine>              : Select machine to output for from ZX80,ZX81,Lambda,Timex,Spectrum,Plus3
+**Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
+inspired by `zmakebas` and supports multiple Sinclair-family formats as well as
+several Commodore BASIC dialects.
 
-Differences to zmakebas
+## Requirements
 
-Hex numbers -
+- PHP CLI. The project has been checked with PHP 8.2.
 
-Like zmakebas you can use Hex numbers after a BIN keyword. These are expected to start 0x. However, these are translated back into a binary representation in the outputted file.
+## Command-line use
 
-E.g.  BIN 0xAA4E will appear in the output as BIN 1010101001001110
+```sh
+php batoco.php input.bas [options]
+```
 
-Commandline parameters -
+The input file comes first. Use `-m` to select a machine:
 
-The input filename is given as the first parameter not the last parameter
+`SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
+`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, or `C128`. `VIC-20` and
+`PLUS/4` are also accepted.
 
-E.g.
+Examples:
 
-zmakebas -l inputfile.bas
+```sh
+# Create a Spectrum TAP file
+php batoco.php input.bas -m SPECTRUM -n DEMO -o demo.tap
 
-PHP batoco.php inputfile.bas -l
+# Create a Commodore 64 PRG file
+php batoco.php input.bas -m C64 -o demo.prg
 
-Bugs
- 
-There will be bugs, when you find them if you can send me the BASIC file I'll see what is broken.
+# Create files for other Commodore BASIC versions
+php batoco.php input.bas -m VIC20 -o demo-vic20.prg
+php batoco.php input.bas -m PET -o demo-pet.prg
+php batoco.php input.bas -m CBM -o demo-cbm.prg
+php batoco.php input.bas -m PLUS4 -o demo-plus4.prg
+php batoco.php input.bas -m C128 -o demo-c128.prg
+
+# Put the C64 program in a D64 disk image (creates demo.d64)
+php batoco.php input.bas -m C64 -d -o demo.prg
+```
+
+## Commodore profiles
+
+| Machine option | BASIC dialect | Default PRG load address |
+| --- | --- | --- |
+| `C64` | BASIC 2.0 | `$0801` |
+| `VIC20` | BASIC 2.0 | `$1001` (unexpanded VIC-20) |
+| `PET` | PET BASIC 2.0 | `$0401` |
+| `CBM` | PET/CBM BASIC 4.0 | `$0401` |
+| `PLUS4` | BASIC 3.5 | `$1001` |
+| `C128` | BASIC 7.0 | `$1C01` (standard text mode) |
+
+The PET and CBM options make the ROM version explicit: `PET` targets BASIC 2.0
+and `CBM` targets BASIC 4.0, as found on later PET/CBM 4000 and 8000 machines.
+PET BASIC 1.0, CBM-II BASIC variants, and C128 bitmap-mode relocation are not
+selected automatically. The VIC-20 address is for the unexpanded memory map;
+expanded VIC-20 memory configurations are not configurable yet.
+
+All profiles produce tokenized PRG files; `-r` omits only the two-byte load
+address. `-cs` applies the PETSCII lowercase convention across Commodore
+profiles. D64 creation (`-d`, `-dn`) remains C64-only.
+
+The keyword tables follow VICE's PETCAT token reference:
+[CBM BASIC token codes](http://ftp.zimmers.net/anonftp/pub/cbm/programming/cbm-basic-tokens.txt).
+The default VIC-20 address varies with installed memory expansion; see
+[VIC-20 BASIC line storage](https://techtinkering.com/articles/basic-line-storage-on-the-vic-20/).
+
+For C64 disk images, `-n` sets the program name and `-dn` sets the disk name.
+Names are limited to 16 characters. `-cs` changes the Commodore text case convention;
+`-r` writes a raw program without the PRG load address. A D64 image requires a
+PRG file and cannot be combined with `-r`.
+
+Other common options include `-v` for verbose output, `-l` for labels, `-a` for
+an autostart line, `-z` for Spectrum/Timex TZX output, and `-w` for WAV tape
+output on supported Sinclair machines. Run `php batoco.php -h` for the complete
+option list.
+
+## Web requests
+
+The converter also accepts GET and POST requests. In web mode, the input must be
+a plain file name with one of the supported text extensions (`txt`, `bas`,
+`asc`, `lst`, or `zxb`) inside `WEB_INPUT_DIR`. Output names are restricted to a
+plain file name inside `WEB_OUTPUT_DIR`. Both directories default to the
+directory containing `batoco.php` and can be configured by defining the
+constants before including the script.
+
+## Regression checks
+
+Run the self-contained regression checks with:
+
+```sh
+php tests/run.php
+```
+
+The checks generate files in a temporary directory and remove them afterward.
+They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
+output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
+representative BASIC 3.5 and BASIC 7.0 extension tokens; C64 D64 output and
+invalid options; and web mode input/output filename restrictions.
+
+## BASIC source notes
+
+Labels and optional variable aliases use the converter's `#!` directives. The
+Spectrum-family converter also supports hexadecimal values after `BIN`; for
+example, `BIN 0xAA4E` is emitted as `BIN 1010101001001110`.
