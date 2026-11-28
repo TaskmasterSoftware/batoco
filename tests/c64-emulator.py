@@ -12,8 +12,10 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "generated-artifacts" / "c64-emulator"
-PROGRAM_NAME = "d64test"
-EXPECTED_OUTPUT = "D64 RUN OK"
+PROGRAM_NAME = "longload"
+EXPECTED_OUTPUT = "LONG C64 DISK LOAD OK"
+MINIMUM_DATA_SECTORS = 16
+PROGRESS_LINES = 120
 MAX_CYCLES = "100000000"
 
 
@@ -63,17 +65,56 @@ def main():
         )
 
     WORK.mkdir(parents=True, exist_ok=True)
-    source = WORK / "smoke.bas"
+    source = WORK / f"{PROGRAM_NAME}.bas"
     prg = WORK / f"{PROGRAM_NAME}.prg"
     disk = WORK / f"{PROGRAM_NAME}.d64"
     log_path = WORK / "vice.log"
-    source.write_text(
-        f'10 PRINT "{EXPECTED_OUTPUT}"\n'
-        "20 END\n",
-        encoding="ascii",
+    source_lines = [
+        f'{line_number} PRINT "LOADING C64 DISK BLOCK {line_number // 10:03d}"'
+        for line_number in range(10, PROGRESS_LINES * 10 + 10, 10)
+    ]
+    marker_line = PROGRESS_LINES * 10 + 10
+    source_lines.extend(
+        [
+            f'{marker_line} PRINT "{EXPECTED_OUTPUT}"',
+            f"{marker_line + 10} END",
+        ]
     )
+    source.write_text("\n".join(source_lines) + "\n", encoding="ascii")
+    prg.unlink(missing_ok=True)
+    disk.unlink(missing_ok=True)
 
     conversion = subprocess.run(
+        [
+            "php",
+            str(ROOT / "batoco.php"),
+            str(source),
+            "-m",
+            "C64",
+            "-n",
+            PROGRAM_NAME,
+            "-o",
+            str(prg),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if conversion.returncode != 0 or not prg.is_file():
+        raise RuntimeError(
+            "Could not generate the C64 program:\n"
+            + conversion.stdout
+            + conversion.stderr
+        )
+    prg_size = prg.stat().st_size
+    if prg_size <= MINIMUM_DATA_SECTORS * 254:
+        raise RuntimeError(
+            f"Generated C64 program is only {prg_size} bytes; "
+            f"expected it to span more than {MINIMUM_DATA_SECTORS} D64 data sectors."
+        )
+
+    disk_conversion = subprocess.run(
         [
             "php",
             str(ROOT / "batoco.php"),
@@ -93,12 +134,16 @@ def main():
         text=True,
         timeout=30,
     )
-    if conversion.returncode != 0 or not disk.is_file():
+    if disk_conversion.returncode != 0 or not disk.is_file():
         raise RuntimeError(
             "Could not generate the C64 disk image:\n"
-            + conversion.stdout
-            + conversion.stderr
+            + disk_conversion.stdout
+            + disk_conversion.stderr
         )
+
+    # Do not let a previous run's success message satisfy this run's checks.
+    log_path.unlink(missing_ok=True)
+    (WORK / "vice.stdout.log").unlink(missing_ok=True)
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -152,23 +197,27 @@ def main():
                 + read_log(log_path)[-4000:]
             )
 
-        # Let the BASIC RUN keystroke complete before pausing the CPU to read
-        # the screen through VICE's loopback-only monitor.
-        time.sleep(0.5)
-        screen = read_screen(monitor_port)
-        normalized = screen.casefold()
-        required = (
-            f'load"{PROGRAM_NAME}",8',
-            f"searching for {PROGRAM_NAME}",
-            "loading",
-            EXPECTED_OUTPUT.casefold(),
-            "ready.",
-        )
-        missing = [item for item in required if item not in normalized]
-        if missing:
+        # Long BASIC programs keep running after autostart has loaded them.
+        # Poll the monitor screen until the final marker and READY prompt appear.
+        screen = ""
+        run_deadline = time.monotonic() + 30
+        while time.monotonic() < run_deadline:
+            screen = read_screen(monitor_port)
+            normalized = screen.casefold()
+            if EXPECTED_OUTPUT.casefold() in normalized and "ready." in normalized:
+                break
+            if process.poll() is not None:
+                raise RuntimeError(
+                    "VICE exited before the long BASIC program reached its final marker:\n"
+                    + read_log(log_path)[-4000:]
+                    + "\nScreen:\n"
+                    + screen
+                )
+            time.sleep(0.25)
+        else:
             raise RuntimeError(
-                "C64 did not show the expected disk load and BASIC output. "
-                f"Missing: {', '.join(missing)}\nScreen:\n{screen}"
+                "C64 did not reach the final marker after loading the named multi-sector "
+                f"program.\nScreen:\n{screen}"
             )
 
         version = subprocess.run(
@@ -179,7 +228,11 @@ def main():
         )
         version_text = (version.stdout + version.stderr).strip().splitlines()
         print(f"VICE: {version_text[0] if version_text else 'version unknown'}")
-        print(f"PASS: C64 loaded {PROGRAM_NAME} from D64 and displayed {EXPECTED_OUTPUT}")
+        print(
+            f"PASS: C64 loaded {PROGRAM_NAME} ({prg_size} bytes, "
+            f"more than {MINIMUM_DATA_SECTORS} D64 data sectors) and displayed "
+            f"{EXPECTED_OUTPUT}"
+        )
     finally:
         if process is not None and process.poll() is None:
             process.terminate()
