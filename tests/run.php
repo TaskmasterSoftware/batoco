@@ -66,7 +66,93 @@ $checkFileHash = function ($filename, $expectedHash) use ($work, $check) {
     return $contents;
 };
 
+$readUef = function ($filename) use ($work) {
+    $path = $work . DIRECTORY_SEPARATOR . $filename;
+    if (!is_file($path)) {
+        return array('header' => '', 'chunks' => array());
+    }
+    $uef = file_get_contents($path);
+    if (substr($uef, 0, 12) !== "UEF File!\0\x0A\x00") {
+        return array('header' => substr($uef, 0, 12), 'chunks' => array());
+    }
+    $chunks = array();
+    $position = 12;
+    while ($position + 6 <= strlen($uef)) {
+        $id = unpack('vvalue', substr($uef, $position, 2));
+        $length = unpack('Vvalue', substr($uef, $position + 2, 4));
+        $position += 6;
+        if ($position + $length['value'] > strlen($uef)) {
+            return array('header' => substr($uef, 0, 12), 'chunks' => array());
+        }
+        $chunks[] = array(
+            'id' => $id['value'],
+            'data' => substr($uef, $position, $length['value'])
+        );
+        $position += $length['value'];
+    }
+    return array('header' => substr($uef, 0, 12), 'chunks' => $chunks);
+};
+
+$crc16 = function ($data) {
+    $crc = 0;
+    for ($i = 0; $i < strlen($data); $i++) {
+        $crc ^= ord($data[$i]) << 8;
+        for ($bit = 0; $bit < 8; $bit++) {
+            $crc = ($crc & 0x8000)
+                ? (($crc << 1) ^ 0x1021) & 0xFFFF
+                : ($crc << 1) & 0xFFFF;
+        }
+    }
+    return $crc;
+};
+
+$inspectBbcBlock = function ($block) use ($crc16) {
+    if (strlen($block) < 27 || $block[0] !== "\x2A") {
+        return array('valid' => false);
+    }
+    $nameEnd = strpos($block, "\0", 1);
+    if ($nameEnd === false) {
+        return array('valid' => false);
+    }
+    $filename = substr($block, 1, $nameEnd - 1);
+    $headerEnd = $nameEnd + 1 + 4 + 4 + 2 + 2 + 1 + 4;
+    if ($headerEnd + 2 > strlen($block)) {
+        return array('valid' => false);
+    }
+    $header = substr($block, 1, $headerEnd - 1);
+    $headerCrc = unpack('nvalue', substr($block, $headerEnd, 2));
+    $fields = unpack(
+        'Vload/Vexec/vblock/vlength/Cflag',
+        substr($block, $nameEnd + 1, 13)
+    );
+    $dataStart = $headerEnd + 2;
+    $data = substr($block, $dataStart, $fields['length']);
+    if (strlen($data) !== $fields['length']) {
+        return array('valid' => false);
+    }
+    $dataCrc = null;
+    if ($fields['length'] > 0) {
+        if ($dataStart + $fields['length'] + 2 > strlen($block)) {
+            return array('valid' => false);
+        }
+        $dataCrc = unpack('nvalue', substr($block, $dataStart + $fields['length'], 2));
+        $dataCrc = $dataCrc['value'];
+    }
+    return array(
+        'valid' => $headerCrc['value'] === $crc16($header)
+            && ($fields['length'] === 0 || $dataCrc === $crc16($data)),
+        'filename' => $filename,
+        'load' => $fields['load'],
+        'exec' => $fields['exec'],
+        'block' => $fields['block'],
+        'length' => $fields['length'],
+        'flag' => $fields['flag'],
+        'data' => $data
+    );
+};
+
 try {
+    $check($crc16('123456789') === 0x31C3, 'BBC cassette CRC matches the XMODEM check value');
     $input = $writeFixture('sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
 
     $result = $run(array($input, '-m', 'SPECTRUM', '-o', 'spectrum.tap'), $work);
@@ -183,6 +269,115 @@ try {
     $check(strpos($c128Prg, "\xDE\x20\x32") !== false, 'C128 BASIC 7.0 GRAPHIC uses its single-byte token');
     $check(strpos($c128Prg, "\xCE\x02\x28\x31\x29") !== false, 'C128 BASIC 7.0 POT uses a two-byte function token');
 
+    $bbcExpected = "\x0D\x00\x0A\x0A\xF1\x20\x22HI\x22"
+        . "\x0D\x00\x14\x0A\xE5\x20\x8D\x54\x4A\x40\x0D\xFF";
+    foreach (array(
+        'BBC Micro' => array('BBCMICRO', 0x20, 0xFFFF1900),
+        'BBC Master' => array('BBCMASTER', 0x30, 0xFFFF1900),
+        'Electron' => array('ELECTRON', 0x10, 0xFFFF0E00)
+    ) as $label => $profile) {
+        list($machine, $targetHint, $address) = $profile;
+        $base = strtolower(str_replace(' ', '-', $label));
+        $result = $run(array($input, '-m', $machine, '-o', $base . '.bbc'), $work);
+        $check($result['status'] === 0, $label . ' creates both BBC output formats');
+        $nativePath = $work . DIRECTORY_SEPARATOR . $base . '.bbc';
+        $native = is_file($nativePath) ? file_get_contents($nativePath) : '';
+        $check($native === $bbcExpected, $label . ' emits BBC token records and packed GOTO references');
+        $uef = $readUef($base . '.uef');
+        $machineChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0005;
+        }));
+        $dataChunks = array_values(array_filter($uef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0100;
+        }));
+        $check($uef['header'] === "UEF File!\0\x0A\x00", $label . ' UEF has the standard header');
+        $check(
+            count($machineChunks) === 1 && $machineChunks[0]['data'] === chr($targetHint),
+            $label . ' UEF identifies the correct target machine'
+        );
+        $check(count($dataChunks) === 1, $label . ' UEF contains one tape data block');
+        if (count($dataChunks) === 1) {
+            $block = $inspectBbcBlock($dataChunks[0]['data']);
+            $check($block['valid'], $label . ' tape block header and data CRCs are valid');
+            $check($block['data'] === $bbcExpected, $label . ' tape block contains the tokenized program');
+            $check($block['filename'] === strtoupper($base), $label . ' uses the output basename as its tape filename');
+            $check($block['load'] === $address && $block['exec'] === $address, $label . ' tape block uses its model load/exec address');
+            $check($block['flag'] === 0x80, $label . ' marks the final tape block');
+        }
+    }
+
+    $masterAlias = $run(array($input, '-m', 'BBC Master', '-o', 'bbc-master-alias.uef'), $work);
+    $check($masterAlias['status'] === 0, 'BBC Master display name is accepted as a machine alias');
+    $bbcAlias = $run(array($input, '-m', 'BBC', '-o', 'bbc-alias'), $work);
+    $check($bbcAlias['status'] === 0, 'BBC shorthand selects the BBC Micro profile');
+    $electronAlias = $run(array($input, '-m', 'Acorn Electron', '-o', 'electron-alias.bbc'), $work);
+    $check($electronAlias['status'] === 0, 'Acorn Electron display name is accepted as a machine alias');
+
+    $lineListInput = $writeFixture('bbc-line-list.bas', "10 ON X GOTO 100,200\n");
+    $result = $run(array($lineListInput, '-m', 'BBCMICRO', '-o', 'bbc-line-list.bbc'), $work);
+    $check($result['status'] === 0, 'BBC BASIC converts comma-separated GOTO targets');
+    $lineListProgram = is_file($work . DIRECTORY_SEPARATOR . 'bbc-line-list.bbc')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'bbc-line-list.bbc')
+        : '';
+    $check(
+        strpos($lineListProgram, "\xEE X \xE5 \x8D\x44\x64\x40,\x8D\x64\x48\x40") !== false,
+        'BBC BASIC packs every target in an ON GOTO list'
+    );
+
+    $pseudoInput = $writeFixture('bbc-pseudo-vars.bas', "10 TIME=0:PRINT TIME\n");
+    $result = $run(array($pseudoInput, '-m', 'BBCMICRO', '-o', 'bbc-pseudo-vars.bbc'), $work);
+    $check($result['status'] === 0, 'BBC BASIC converts statement and function pseudo-variables');
+    $pseudoProgram = is_file($work . DIRECTORY_SEPARATOR . 'bbc-pseudo-vars.bbc')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'bbc-pseudo-vars.bbc')
+        : '';
+    $check(strpos($pseudoProgram, "\xD1=0:\xF1 \x91") !== false, 'BBC TIME uses statement and expression tokens correctly');
+
+    $editInput = $writeFixture('bbc-edit.bas', "10 EDIT\n");
+    $result = $run(array($editInput, '-m', 'BBCMASTER', '-o', 'master-edit.bbc'), $work);
+    $check($result['status'] === 0, 'BBC BASIC IV accepts its EDIT keyword');
+    $masterEdit = is_file($work . DIRECTORY_SEPARATOR . 'master-edit.bbc')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'master-edit.bbc')
+        : '';
+    $check($masterEdit === "\x0D\x00\x0A\x05\xCE\x0D\xFF", 'BBC Master emits the BASIC IV EDIT token');
+
+    $abbreviationInput = $writeFixture('bbc-abbreviation.bas', "10 p. \"hi\"\n");
+    $result = $run(array($abbreviationInput, '-m', 'BBCMICRO', '-o', 'bbc-abbreviation'), $work);
+    $check($result['status'] === 0, 'BBC BASIC accepts a dot-abbreviated keyword');
+    $abbreviation = is_file($work . DIRECTORY_SEPARATOR . 'bbc-abbreviation.bbc')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'bbc-abbreviation.bbc')
+        : '';
+    $check(strpos($abbreviation, "\xF1") !== false, 'BBC P. abbreviation resolves to PRINT');
+
+    $largeSource = '';
+    for ($lineNumber = 10; $lineNumber <= 60; $lineNumber += 10)
+        $largeSource .= $lineNumber . ' REM ' . str_repeat('X', 45) . "\n";
+    $largeInput = $writeFixture('bbc-multiblock.bas', $largeSource);
+    $result = $run(array($largeInput, '-m', 'ELECTRON', '-o', 'bbc-multiblock.bbc'), $work);
+    $check($result['status'] === 0, 'BBC tape output splits long programs into blocks');
+    $multiUef = $readUef('bbc-multiblock.uef');
+    $multiBlocks = array_values(array_filter($multiUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0100;
+    }));
+    $check(count($multiBlocks) === 2, 'large BBC program is split into two cassette blocks');
+    if (count($multiBlocks) === 2) {
+        $firstBlock = $inspectBbcBlock($multiBlocks[0]['data']);
+        $secondBlock = $inspectBbcBlock($multiBlocks[1]['data']);
+        $check($firstBlock['valid'] && $secondBlock['valid'], 'multi-block cassette CRCs are valid');
+        $check($firstBlock['block'] === 0 && $secondBlock['block'] === 1, 'cassette blocks are numbered in order');
+        $check($firstBlock['length'] === 256 && $secondBlock['length'] <= 256, 'cassette data blocks respect the 256-byte limit');
+        $check($firstBlock['load'] === 0xFFFF0E00 && $secondBlock['load'] === 0xFFFF0F00, 'each cassette block advances its load address');
+        $check($firstBlock['flag'] === 0 && $secondBlock['flag'] === 0x80, 'only the final cassette block has the last-block flag');
+    }
+
+    $tooLongBbcInput = $writeFixture('bbc-long-line.bas', "10 REM " . str_repeat('X', 250) . "\n");
+    $result = $run(array($tooLongBbcInput, '-m', 'BBCMICRO', '-o', 'bbc-long-line.bbc'), $work);
+    $check($result['status'] === 2, 'BBC BASIC rejects lines beyond the 255-byte record limit');
+    $check(strpos($result['output'], 'maximum 255 bytes') !== false, 'overlong BBC line reports the record limit');
+
+    $unicodeBbcInput = $writeFixture('bbc-unicode.bas', "10 PRINT \"café\"\n");
+    $result = $run(array($unicodeBbcInput, '-m', 'BBCMICRO', '-o', 'bbc-unicode.bbc'), $work);
+    $check($result['status'] === 2, 'BBC BASIC rejects non-ASCII source characters');
+
     $result = $run(array($input, '-m', 'C64', '-d', '-o', 'disk.prg'), $work);
     $check($result['status'] === 0, 'C64 D64 conversion succeeds');
     $disk = $checkFileHash('disk.d64', '0a4392033034e70ed7748b1f75cb64525232bd46e58d5e794d2f1b5af64ef0bb');
@@ -211,7 +406,8 @@ try {
     $check($result['status'] === 2, 'unknown C64 control codes are rejected');
     $check(strpos($result['output'], 'Unknown control code') !== false, 'unknown C64 control code reports a useful error');
 
-    if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')) {
+    if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -270,6 +466,15 @@ try {
     $webPlus4Path = $work . DIRECTORY_SEPARATOR . 'web-plus4.prg';
     $webPlus4 = is_file($webPlus4Path) ? file_get_contents($webPlus4Path) : '';
     $check(substr($webPlus4, 0, 2) === "\x01\x10", 'web mode writes the Plus/4 BASIC load address');
+
+    $response = $httpGet('input=sample.bas&m=BBCMASTER&o=web-bbc.bbc');
+    $check($response['status'] === 200, 'web mode accepts the BBC Master profile');
+    $check(
+        strpos($response['body'], 'OK: wrote web-bbc.bbc') !== false
+            && strpos($response['body'], 'OK: wrote web-bbc.uef') !== false,
+        'web mode reports both BBC output files'
+    );
+    $check(is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.bbc') && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.uef'), 'web mode writes both BBC output formats');
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

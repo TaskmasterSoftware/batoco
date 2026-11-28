@@ -1,8 +1,8 @@
 # BATOCO
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
-inspired by `zmakebas` and supports multiple Sinclair-family formats as well as
-several Commodore BASIC dialects.
+inspired by `zmakebas` and supports multiple Sinclair-family formats, several
+Commodore BASIC dialects, and BBC BASIC II/IV.
 
 ## Requirements
 
@@ -17,8 +17,9 @@ php batoco.php input.bas [options]
 The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
-`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, or `C128`. `VIC-20` and
-`PLUS/4` are also accepted.
+`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMICRO`,
+`BBCMASTER`, or `ELECTRON`. `VIC-20`, `PLUS/4`, `BBC`, `BBC Micro`,
+`BBC Master`, `Master 128`, and `Acorn Electron` are also accepted.
 
 Examples:
 
@@ -38,7 +39,14 @@ php batoco.php input.bas -m C128 -o demo-c128.prg
 
 # Put the C64 program in a D64 disk image (creates demo.d64)
 php batoco.php input.bas -m C64 -d -o demo.prg
+
+# Create a tokenized BBC BASIC file and UEF tape image
+php batoco.php input.bas -m BBCMICRO -o demo.bbc
 ```
+
+BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
+(Acorn cassette tape image). Use `-n` to set the filename stored inside the
+UEF image; otherwise the output name is used.
 
 ## Commodore profiles
 
@@ -96,8 +104,29 @@ php tests/run.php
 The checks generate files in a temporary directory and remove them afterward.
 They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
 output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
-representative BASIC 3.5 and BASIC 7.0 extension tokens; C64 D64 output and
-invalid options; and web mode input/output filename restrictions.
+representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
+programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
+options; and web mode input/output filename restrictions.
+
+## BBC profiles
+
+| Machine option | BASIC ROM | UEF target | Default tape load/exec address |
+| --- | --- | --- | --- |
+| `BBCMICRO` | BASIC II (Model B profile) | BBC Model B | `$1900` |
+| `BBCMASTER` | BASIC IV | BBC Master | `$1900` |
+| `ELECTRON` | BASIC II | Electron | `$0E00` |
+
+The `.bbc` output is the raw Acorn/Wilson tokenized program stream, not a DFS
+disk image. The UEF contains a standard Acorn cassette file with 256-byte data
+blocks, CRCs, and a target-machine hint. BBC BASIC II does not include the
+Master-only `EDIT` token; early BASIC I and non-default ROM variants are not
+targeted. Source lines must have increasing line numbers from 0 to 32767 and
+must fit the BBC BASIC 255-byte tokenized-line limit. Source text is 7-bit
+ASCII; use full BBC keywords or their dot abbreviations.
+See [detailed BBC output and format notes](documentation/BBC-support.md).
+
+Other 1980s microcomputer targets remain out of scope for this stage. The
+agreed next-platform order is Amstrad CPC, MSX, Atari 8-bit, Acorn, then Apple.
 
 ## BASIC source notes
 
