@@ -214,13 +214,30 @@ generated BASIC files, cassette images, pulse streams, and captured output are k
 The check uses the Z80/hardware emulator
 [floooh/chips](https://github.com/floooh/chips) at commit
 `7ef8776f637a6424ac615da64de6b968b06de791`, with the unmodified original
-OS, BASIC and (for disk checks only) AMSDOS ROM images from
+OS, BASIC and AMSDOS ROM images from
 [chips-test](https://github.com/floooh/chips-test/tree/66e33887371ef7b2e4daa21e8e0902f676d0b72a/examples/roms).
+The original 664 OS/BASIC come from the combined `rom/cpc664.rom` in
+[Caprice32](https://github.com/ColinPitrat/caprice32/tree/5fb4644f79ab53b04b36d3492f5c766684d8ecef/rom)
+at commit `5fb4644f79ab53b04b36d3492f5c766684d8ecef`, split at 16 KB into
+OS and BASIC. Caprice32 supplies ROMs here, **not** the emulator core.
 The runner checks each ROM's SHA-256 before use. It observes characters sent
 to firmware `TXT OUTPUT`; it does not replace BASIC, the disk-loading
 firmware, or CPU instructions.
 
-- **CPC 6128:** original 6128 OS and Locomotive BASIC 1.1, with AMSDOS.
+- **CPC 6128 disk and cassette:** original 6128 OS and Locomotive BASIC 1.1,
+  with AMSDOS and the chips 128 KB 6128 hardware core. Cassette checks retain
+  AMSDOS, insert no disk, and select `|TAPE` before loading.
+- **CPC 664 cassette:** original 664 OS and Locomotive BASIC 1.1, with AMSDOS,
+  using a **test-only 664 hardware variant** of the pinned chips core.
+  Upstream chips has no 664 model. `tests/cpc_core.py` adds a distinct model,
+  ROM descriptor and initialization, with the shared Z80/PPI/PSG/CRTC/gate
+  array/FDC devices, fixed 64 KB RAM mapping and AMSDOS at upper ROM 7.
+  All eight RAM-select configurations are checked to map only the first
+  four 16 KB banks; OS/BASIC/AMSDOS mappings are checked before boot.
+  The shared core still allocates 128 KB of storage internally, but the extra
+  banks cannot be selected by the 664 CPU. No disk is inserted; the runner
+  selects `|TAPE`. This is a 664-ROM digital cassette compatibility check,
+  not independently certified cycle-accurate 664 hardware or a 664 disk test.
 - **CPC 464 with a disk expansion:** original 464 OS and Locomotive BASIC 1.0,
   with AMSDOS. The chips 6128 hardware core supplies the disk controller and
   expansion-ROM selection, which its bare 464 core does not provide. This is
@@ -236,6 +253,21 @@ firmware, or CPU instructions.
   This verifies ROM-driven digital cassette loading, not physical analogue
   tape circuitry, cassette motor timing accuracy, or a real recorder.
 
+The same PB7 pulse-deck connection and PC4 motor gating are used for all
+three cassette models. ROMs, CPU execution and cassette-manager instructions
+are unchanged. The 664 uses the same AMSDOS image as the 6128; it is
+byte-identical to `rom/amsdos.rom` in the pinned Caprice32 source.
+ROM SHA-256 values (also pinned in the runner):
+
+| ROM | SHA-256 |
+| --- | --- |
+| 664 combined OS/BASIC | `1fcb20cf169f170774bf94954db9372c95edd038a5cb8e5199774552b93f8747` |
+| 664 OS, first 16 KB | `07f854d62530fe4348c20853d0fc045f2394297886414d5aa5c6ed8cd3cfa8a5` |
+| 664 BASIC, second 16 KB | `bc3828a25dd8c528d2b000d6b9b3625dc9a152797552c484dcca372d8d03bc7a` |
+| 6128 OS | `ce133ea170940147f6c73d6c9f9e7a05be81fc8ff9aae8386011c47e593852bf` |
+| 6128 BASIC | `58503070d553d7152a2dbce40976418281a8bf1f4a5a7ede75269f2e39275977` |
+| AMSDOS (664/6128) | `ea65e0fb44ee93ede4b6c507509b7e5ddf497fb7155023bea91ef229469fa04d` |
+
 The runner mounts the converter's actual `-dsk` output for both models,
 types `RUN"TEST.BAS"`, and lets the emulated Z80 and original ROMs load and
 execute it. The separate AMSDOS and headerless-import checks retain an
@@ -247,9 +279,12 @@ but stays below 36 KB (leaving BASIC runtime workspace), that the sentinel
 lies beyond 32 KB, and that the actual exported disk has three sequential
 CP/M extents. The ROM must load and execute through the final extent and
 return to `Ready`; the large image is not rebuilt by the fixture builder.
-For cassette checks it types `RUN""`, acknowledges the PLAY prompt, and
+For cassette checks it types `|TAPE` on the 664/6128, then `RUN""`,
+acknowledges the PLAY prompt, and
 plays the actual exported CDT waveform. It observes the program's success
-message followed by `Ready`, just as in the disk checks.
+message followed by `Ready`, just as in the disk checks. It additionally
+requires execution of the original firmware's `CAS IN OPEN` (`&BC77`) and
+`CAS IN DIRECT` (`&BC83`) entries and consumption of cassette pulse data.
 
 ### Programs and observed results
 
@@ -283,6 +318,12 @@ Verified in the headless emulator:
 | --- | --- |
 | Stock CPC 464 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
 | Stock CPC 464 multi-block CDT | Loaded more than 2 KB, printed `TAPE END OK` from the final block, returned to `Ready` |
+| CPC 664 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
+| CPC 664 multi-block CDT | Printed `TAPE END OK` from the second block, returned to `Ready` |
+| CPC 6128 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
+| CPC 6128 multi-block CDT | Printed `TAPE END OK` from the second block, returned to `Ready` |
+| CPC 664 BASIC 1.1 single-/multi-block CDT | Executed `FRAME`, printed `TAPE BASIC 1.1 OK` / `TAPE BASIC 1.1 END OK`, returned to `Ready` |
+| CPC 6128 BASIC 1.1 single-/multi-block CDT | Executed `FRAME`, printed `TAPE BASIC 1.1 OK` / `TAPE BASIC 1.1 END OK`, returned to `Ready` |
 | CPC 464 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 464 with disk expansion, three-extent exported DSK | Printed `DISK END OK` from the final extent, returned to `Ready` |
@@ -306,8 +347,17 @@ Individual transcripts are saved as `464-amsdos.txt`,
 The large-disk transcripts are `464-exported-dsk-multi-extent.txt` and
 `6128-exported-dsk-multi-extent.txt`, with corresponding `.dsk` images.
 Disk runs allow up to 30 emulated seconds for loading and execution.
-The cassette transcripts are `464-cassette-smoke.txt` and
-`464-cassette-multi-block.txt`. Cassette runs allow up to 180 emulated seconds
+The cassette transcripts are `<model>-cassette-smoke.txt` and
+`<model>-cassette-multi-block.txt` for 464, 664 and 6128, plus
+`<model>-cassette-basic11.txt` and `<model>-cassette-multi-block-basic11.txt`
+for 664 and 6128. Matching CDT images and pulse streams are retained.
+Each source is converted separately using its matching CPC profile.
+Single-block fixtures must fit 2 KB; two-block fixtures use 15 numbered
+200-character `REM` lines with the executable sentinel beyond the first
+2 KB. The BASIC 1.1 large fixture executes `FRAME` in the second block.
+The runner checks the actual raw payload length and sentinel position, rather
+than inferring the block count from source size.
+Cassette runs allow up to 180 emulated seconds
 and retain the 60-second wall-clock timeout per invocation.
 
 To inspect the same fixtures in a graphical emulator with AMSDOS support,
@@ -318,8 +368,8 @@ insert one of the generated `.dsk` files in drive A, and enter:
 RUN"TEST.BAS"
 ```
 
-Expect the same messages as in the table. CPC 664 hardware, cassette loading
-on the 664/6128, physical cassette playback, near-limit programs in ROM, and
+Expect the same messages as in the table. CPC 664 disk loading, independently
+validated cycle-accurate 664 hardware, physical cassette playback, near-limit programs in ROM, and
 the full BASIC command set are outside this smoke test. Converter-only tests
 independently inspect CDT structure, names, every segment CRC, flags, load
 addresses, exact raw payload recovery, and 256/257/2048/2049/4096/49152-byte

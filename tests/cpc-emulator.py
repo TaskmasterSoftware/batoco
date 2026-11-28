@@ -13,14 +13,19 @@ import subprocess
 import tarfile
 import urllib.request
 import sys
+from cpc_core import cassette_core
 
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "generated-artifacts" / "cpc-emulator"
 CHIPS = "7ef8776f637a6424ac615da64de6b968b06de791"
 ROMS = "66e33887371ef7b2e4daa21e8e0902f676d0b72a"
+CAPRICE = "5fb4644f79ab53b04b36d3492f5c766684d8ecef"
+ROM664_HASH = "1fcb20cf169f170774bf94954db9372c95edd038a5cb8e5199774552b93f8747"
 ROM_HASHES = {
     "cpc464_basic": "4b650a78149b1c679224621473594c0e15b97a0113bbe73c0c8d51ef14bfb77e",
     "cpc464_os": "edca8a0beddc281f2c72d74d783356fa670833cbdedda167c544264f1876c85d",
+    "cpc664_os": "07f854d62530fe4348c20853d0fc045f2394297886414d5aa5c6ed8cd3cfa8a5",
+    "cpc664_basic": "bc3828a25dd8c528d2b000d6b9b3625dc9a152797552c484dcca372d8d03bc7a",
     "cpc6128_amsdos": "ea65e0fb44ee93ede4b6c507509b7e5ddf497fb7155023bea91ef229469fa04d",
     "cpc6128_basic": "58503070d553d7152a2dbce40976418281a8bf1f4a5a7ede75269f2e39275977",
     "cpc6128_os": "ce133ea170940147f6c73d6c9f9e7a05be81fc8ff9aae8386011c47e593852bf",
@@ -42,6 +47,15 @@ def prepare():
         (WORK / f"chips-{CHIPS}").rename(source)
     roms = WORK / "roms"
     roms.mkdir(exist_ok=True)
+    combined = roms / "cpc664.rom"
+    if not combined.exists():
+        combined.write_bytes(fetch(
+            f"https://raw.githubusercontent.com/ColinPitrat/caprice32/{CAPRICE}/rom/cpc664.rom"))
+    rom664 = combined.read_bytes()
+    if len(rom664) != 32768 or hashlib.sha256(rom664).hexdigest() != ROM664_HASH:
+        raise RuntimeError("CPC 664 combined ROM checksum/size mismatch")
+    for name, data in (("os", rom664[:16384]), ("basic", rom664[16384:])):
+        (roms / f"cpc664_{name}.bin").write_bytes(data)
     for name, expected in ROM_HASHES.items():
         path = roms / f"{name}.bin"
         if not path.exists():
@@ -51,16 +65,9 @@ def prepare():
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"ROM checksum mismatch: {path}")
     compiler = os.environ.get("CC", "cc")
-    # The pinned core leaves cassette input unconnected. Connect only PPI PB7
-    # to our motor-gated pulse deck; no ROM, CPU or firmware routine is patched.
-    core = (source / "systems/cpc.h").read_text()
-    anchor = '            ppi_pins |= I8255_PB4;  // PAL (50Hz)'
-    if core.count(anchor) != 1:
-        raise RuntimeError("Cannot locate cassette input connection in pinned core")
     patched = WORK / "tape-core/systems"
     patched.mkdir(parents=True, exist_ok=True)
-    (patched / "cpc.h").write_text(core.replace(
-        anchor, anchor + '\n            if (cassette_input()) ppi_pins |= I8255_PB7;'))
+    (patched / "cpc.h").write_text(cassette_core((source / "systems/cpc.h").read_text()))
     subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                     f"-I{WORK / 'tape-core'}", f"-I{source}", str(ROOT / "tests/cpc-emulator.c"),
                     "-lm", "-o", str(WORK / "cpc-emulator")], check=True, timeout=120)
@@ -169,31 +176,48 @@ def cassette_pulses(image):
     return b"".join(struct.pack("<I", pulse) for pulse in pulses)
 
 
-def run_cassette(name, source_text, expected):
-    source = WORK / f"tape-{name}.bas"
+def run_cassette(model, name, source_text, expected, blocks):
+    source = WORK / f"{model}-tape-{name}.bas"
     source.write_text(source_text)
-    output = WORK / "cassette.cdt"
+    output = WORK / f"{model}-cassette-{name}.cdt"
     result = subprocess.run(
-        ["php", str(ROOT / "batoco.php"), str(source), "-m", "CPC464",
+        ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
          "-cdt", "-o", str(output)], capture_output=True, text=True, timeout=20)
     if result.returncode:
         raise RuntimeError(result.stdout + result.stderr)
-    pulses = WORK / f"tape-{name}.pulses"
+    raw = WORK / f"{model}-tape-{name}-raw.bas"
+    result = convert(source, model, raw, raw=True)
+    if result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    payload = raw.read_bytes()
+    if ((len(payload) + 2047) // 2048 != blocks
+            or (blocks > 1 and payload.rfind(expected.encode()) < (blocks - 1) * 2048)):
+        raise RuntimeError(f"CPC {model} cassette {name}: unsuitable block count/sentinel")
+    pulses = WORK / f"{model}-tape-{name}.pulses"
     pulses.write_bytes(cassette_pulses(output.read_bytes()))
-    result = subprocess.run([str(WORK / "cpc-emulator"), "464", str(WORK / "roms"),
+    result = subprocess.run([str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
                              str(pulses), expected, "tape"],
                             capture_output=True, text=True, timeout=60)
-    (WORK / f"464-cassette-{name}.txt").write_text(result.stdout + result.stderr)
+    (WORK / f"{model}-cassette-{name}.txt").write_text(result.stdout + result.stderr)
     if result.returncode:
-        raise RuntimeError(f"Stock 464 cassette {name} failed:\n{result.stdout}{result.stderr}")
-    print(f"PASS: stock CPC 464 cassette {name}: {expected}", flush=True)
+        raise RuntimeError(f"CPC {model} cassette {name} failed:\n{result.stdout}{result.stderr}")
+    print(f"PASS: CPC {model} cassette {name} ({blocks} blocks): {expected}", flush=True)
 
 
 def main():
     prepare()
-    run_cassette("smoke", '10 MODE 1\n20 PRINT "CASSETTE OK"\n30 END\n', "CASSETTE OK")
     large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
-    run_cassette("multi-block", large + '160 PRINT "TAPE END OK"\n170 END\n', "TAPE END OK")
+    for model in (464, 664, 6128):
+        run_cassette(model, "smoke", '10 MODE 1\n20 PRINT "CASSETTE OK"\n30 END\n',
+                     "CASSETTE OK", blocks=1)
+        run_cassette(model, "multi-block",
+                     large + '160 PRINT "TAPE END OK"\n170 END\n', "TAPE END OK", blocks=2)
+        if model != 464:
+            run_cassette(model, "basic11", '10 FRAME\n20 PRINT "TAPE BASIC 1.1 OK"\n30 END\n',
+                         "TAPE BASIC 1.1 OK", blocks=1)
+            run_cassette(model, "multi-block-basic11",
+                         large + '160 FRAME\n170 PRINT "TAPE BASIC 1.1 END OK"\n180 END\n',
+                         "TAPE BASIC 1.1 END OK", blocks=2)
     source = WORK / "smoke.bas"
     source.write_text('10 MODE 1\n20 PRINT "CPC EMULATOR OK"\n30 END\n')
     large_source = WORK / "multi-extent.bas"

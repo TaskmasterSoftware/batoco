@@ -26,3 +26,16 @@ does not show that a PLAY prompt or loading message was absent.
 
 **Why:** A real ROM cassette load succeeded even though the jumpblock trace
 showed only BASIC's banner, program output and final prompt.
+
+When adapting a shared CPC core for a missing model, distinguish original-ROM
+compatibility from independently validated hardware accuracy. A ROM swap alone
+is not enough: enforce the target model's memory and expansion-ROM constraints
+and check them separately before making compatibility claims.
+
+**Why:** The upstream model list can omit a CPC that shares most devices but
+differs in available memory; treating the larger model as interchangeable
+would overstate what an original-ROM loading test proves.
+
+**How to apply:** Label local hardware variants explicitly, keep firmware and
+CPU execution unchanged, and do not imply a cassette check also verifies disks
+or real analogue playback.
