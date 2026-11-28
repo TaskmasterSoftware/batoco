@@ -159,7 +159,9 @@ for requirements, model/import limitations, and expected results.
 
 The C64 D64 integration check opens a generated multi-sector disk in VICE,
 loads the named program through the C64's disk-loading path, runs it through
-120 BASIC lines, and checks for a marker near the end:
+120 BASIC lines, and checks for a marker near the end. It also loads separate
+small D64 fixtures to verify that `GOTO`, `IF...THEN`, and `FOR...NEXT` execute
+and display the expected results:
 
 ```sh
 python3 tests/c64-emulator.py

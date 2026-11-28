@@ -397,6 +397,23 @@ try {
         $check(substr($prg, -2) === "\x00\x00", 'C64 PRG has its end-of-program marker');
     }
 
+    $c64ControlFlowInput = $writeFixture(
+        'c64-control-flow.bas',
+        "10 A=1\n20 IF A=1 THEN 50\n30 GOTO 60\n40 FOR I=1 TO 3\n50 NEXT I\n60 END\n"
+    );
+    $result = $run(array($c64ControlFlowInput, '-m', 'C64', '-o', 'c64-control-flow.prg'), $work);
+    $check($result['status'] === 0, 'C64 control-flow fixture converts to a PRG');
+    $controlFlowPrgPath = $work . DIRECTORY_SEPARATOR . 'c64-control-flow.prg';
+    $controlFlowPrg = is_file($controlFlowPrgPath) ? file_get_contents($controlFlowPrgPath) : '';
+    $check($controlFlowPrg !== '', 'C64 control-flow fixture was created');
+    if ($controlFlowPrg !== '') {
+        $check(strpos($controlFlowPrg, "\x89") !== false, 'C64 control-flow fixture includes the GOTO token');
+        $check(strpos($controlFlowPrg, "\x8B") !== false, 'C64 control-flow fixture includes the IF token');
+        $check(strpos($controlFlowPrg, "\xA7") !== false, 'C64 control-flow fixture includes the THEN token');
+        $check(strpos($controlFlowPrg, "\x81") !== false, 'C64 control-flow fixture includes the FOR token');
+        $check(strpos($controlFlowPrg, "\x82") !== false, 'C64 control-flow fixture includes the NEXT token');
+    }
+
     $commodoreLoads = array(
         'VIC-20' => array('VIC-20', 0x1001),
         'PET BASIC 2' => array('PET', 0x0401),
