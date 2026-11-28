@@ -125,7 +125,8 @@ They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
 output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
 programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
-options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers,
+options, including linked multi-sector files, track transitions, and oversized
+PRG rejection; CPC model profiles, Locomotive BASIC versions, AMSDOS headers,
 raw tokenized output, DSK layout, cassette headers, segment CRCs and block
 boundaries; and web mode input/output filename restrictions.
 

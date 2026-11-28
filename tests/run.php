@@ -589,6 +589,98 @@ try {
         $check(substr($disk, $programOffset + 2, strlen($prg)) === $prg, 'D64 file data contains the generated PRG');
     }
 
+    $multiSectorSource = '';
+    for ($lineNumber = 10; $lineNumber <= 270; $lineNumber += 10) {
+        $multiSectorSource .= $lineNumber . ' REM ' . str_repeat('X', 230) . "\n";
+    }
+    $multiSectorInput = $writeFixture('c64-multi-sector.bas', $multiSectorSource);
+    $result = $run(array($multiSectorInput, '-m', 'C64', '-o', 'multi-sector.prg'), $work);
+    $check($result['status'] === 0, 'large C64 source converts to a PRG for D64 verification');
+    $multiSectorPrgPath = $work . DIRECTORY_SEPARATOR . 'multi-sector.prg';
+    $multiSectorPrg = is_file($multiSectorPrgPath) ? file_get_contents($multiSectorPrgPath) : '';
+    $check(strlen($multiSectorPrg) > 21 * 254, 'generated C64 PRG needs more than 21 D64 data sectors');
+    $result = $run(array($multiSectorInput, '-m', 'C64', '-d', '-o', 'multi-sector.prg'), $work);
+    $check($result['status'] === 0, 'large C64 program converts to a multi-sector D64 image');
+    $multiSectorDiskPath = $work . DIRECTORY_SEPARATOR . 'multi-sector.d64';
+    $multiSectorDisk = is_file($multiSectorDiskPath) ? file_get_contents($multiSectorDiskPath) : '';
+    $check(strlen($multiSectorDisk) === 174848, 'multi-sector D64 has the standard 35-track size');
+    if ($multiSectorDisk !== '' && $multiSectorPrg !== '') {
+        $d64SectorsInTrack = function ($track) {
+            if ($track <= 17) return 21;
+            if ($track <= 24) return 19;
+            if ($track <= 30) return 18;
+            return 17;
+        };
+        $d64SectorOffset = function ($track, $sector) use ($d64SectorsInTrack) {
+            $precedingSectors = 0;
+            for ($currentTrack = 1; $currentTrack < $track; $currentTrack++) {
+                $precedingSectors += $d64SectorsInTrack($currentTrack);
+            }
+            return ($precedingSectors + $sector) * 256;
+        };
+        $directoryEntry = substr($multiSectorDisk, $d64SectorOffset(18, 1) + 2, 30);
+        $expectedBlocks = (int)ceil(strlen($multiSectorPrg) / 254);
+        $directoryBlocks = unpack('vvalue', substr($directoryEntry, 28, 2));
+        $check(
+            ord($directoryEntry[0]) === 0x82
+                && ord($directoryEntry[1]) === 17
+                && $directoryBlocks['value'] === $expectedBlocks,
+            'D64 directory entry identifies the linked PRG and records its sector count'
+        );
+        $track = ord($directoryEntry[1]);
+        $sector = ord($directoryEntry[2]);
+        $seenSectors = array();
+        $recoveredPrg = '';
+        $chainValid = true;
+        $trackTransition = false;
+        $previousTrack = null;
+        while ($track !== 0 && count($seenSectors) <= $expectedBlocks) {
+            $sectorCount = $d64SectorsInTrack($track);
+            $chainValid = $chainValid && $track >= 1 && $track <= 35 && $sector < $sectorCount;
+            $key = $track . ':' . $sector;
+            $chainValid = $chainValid && !isset($seenSectors[$key]);
+            if (isset($seenSectors[$key]) || $track < 1 || $track > 35 || $sector >= $sectorCount) {
+                break;
+            }
+            $seenSectors[$key] = true;
+            if ($previousTrack !== null && $track !== $previousTrack) {
+                $trackTransition = $trackTransition || ($previousTrack === 17 && $track === 16);
+            }
+            $previousTrack = $track;
+            $offset = $d64SectorOffset($track, $sector);
+            $nextTrack = ord($multiSectorDisk[$offset]);
+            $nextSector = ord($multiSectorDisk[$offset + 1]);
+            if ($nextTrack === 0) {
+                $lastByteIndex = $nextSector;
+                $chainValid = $chainValid && $lastByteIndex >= 1 && $lastByteIndex <= 255;
+                $recoveredPrg .= substr($multiSectorDisk, $offset + 2, max(0, $lastByteIndex - 1));
+            } else {
+                $chainValid = $chainValid && $nextSector < $d64SectorsInTrack($nextTrack);
+                $recoveredPrg .= substr($multiSectorDisk, $offset + 2, 254);
+            }
+            $track = $nextTrack;
+            $sector = $nextSector;
+        }
+        $check(
+            $chainValid && count($seenSectors) === $expectedBlocks,
+            'D64 sector links form a valid, unique chain with the directory block count'
+        );
+        $check($trackTransition, 'D64 file chain crosses from track 17 to track 16');
+        $check($recoveredPrg === $multiSectorPrg, 'D64 sector data reconstructs the complete generated PRG');
+    }
+
+    $oversizedC64Source = '';
+    for ($lineNumber = 10; $lineNumber <= 3000; $lineNumber += 10) {
+        $oversizedC64Source .= $lineNumber . ' REM ' . str_repeat('X', 245) . "\n";
+    }
+    $oversizedC64Input = $writeFixture('c64-too-large.bas', $oversizedC64Source);
+    $result = $run(array($oversizedC64Input, '-m', 'C64', '-d', '-o', 'too-large.prg'), $work);
+    $check($result['status'] === 2, 'C64 D64 conversion rejects a program beyond the addressable PRG size');
+    $check(strpos($result['output'], 'program is too big for the C64') !== false,
+        'oversized C64 program failure explains the address-space limit');
+    $check(!file_exists($work . DIRECTORY_SEPARATOR . 'too-large.d64'),
+        'oversized C64 program does not leave a misleading D64 image');
+
     $invalidInput = $writeFixture('invalid-order.bas', "20 PRINT \"HI\"\n10 PRINT \"LOW\"\n");
     $result = $run(array($invalidInput, '-m', 'C64', '-o', 'invalid.prg'), $work);
     $check($result['status'] === 2, 'out-of-order C64 line numbers are rejected');
