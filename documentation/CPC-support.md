@@ -9,8 +9,40 @@ tokenized program is preceded by a 128-byte AMSDOS header with the BASIC file
 type, output filename, program length, standard BASIC load address (`&0170`),
 and header checksum. The resulting file can be added to a CPC disk image.
 `-r` writes only the headerless tokenized program data; that form is not a
-complete AMSDOS disk file. DSK disk images and cassette/CDT images are not
-created.
+complete AMSDOS disk file. Cassette/CDT images are not created.
+
+## Ready-to-mount disk output
+
+```sh
+php batoco.php input.bas -m CPC6128 -dsk -o demo.dsk
+```
+
+`-dsk` opts in to one standard DATA-format DSK image containing `DEMO.BAS`
+with the same AMSDOS header and tokenized bytes as ordinary `.BAS` output.
+It does not write a separate `.bas` file or modify an existing one. Ordinary
+conversion without `-dsk`, including `-r`, is unchanged.
+All three CPC profiles support this mode; a CPC 464 needs a disk expansion
+and AMSDOS, rather than its stock cassette-only hardware.
+
+Mount the image in drive A, then type:
+
+```basic
+CAT
+RUN"DEMO.BAS"
+```
+
+The image uses 40 tracks, one side, nine 512-byte sectors (`&C1`–`&C9`) per
+track, 1 KB allocation blocks and a 2 KB directory. Files spanning 16 KB
+CP/M extents use multiple directory entries. The existing 48 KB tokenized
+program limit still applies. There is no boot sector or automatic execution.
+
+The output extension is replaced with `.dsk`; omitting `-o` produces
+`out.dsk`. The internal name follows the existing AMSDOS filename rule:
+uppercase the output basename, replace unsupported characters with `_`,
+truncate to eight characters, and append `.BAS`. Directory and AMSDOS
+header names match. `-n` does not set CPC filenames, and `-dn` remains C64-only.
+For web conversion, use `input=input.bas&m=CPC6128&dsk=on&o=demo.dsk`.
+`-dsk` is CPC-only and cannot be combined with `-r`, `-d`, `-w`, `-z`, or `-3`.
 
 The program body uses CPC BASIC line records: a little-endian record length,
 little-endian line number, tokenized line contents, a zero line terminator,
@@ -60,10 +92,10 @@ firmware, or CPU instructions.
   a 464-ROM/disk-expansion compatibility check, not a cycle-accurate validation
   of a stock cassette-only 464 or a physical DDI-1.
 
-The runner makes a small, single-file DATA-format DSK **test fixture** around
-each generated file, mounts it, types `RUN"TEST.BAS"`, and lets the emulated
-Z80 and original ROMs load and execute it. This fixture builder is not a
-user-facing DSK export feature.
+The runner mounts the converter's actual `-dsk` output for both models,
+types `RUN"TEST.BAS"`, and lets the emulated Z80 and original ROMs load and
+execute it. The separate AMSDOS and headerless-import checks retain an
+independent, small single-file DATA-format DSK fixture builder.
 
 ### Programs and observed results
 
@@ -95,6 +127,8 @@ Verified in the headless emulator:
 
 | Check | Result |
 | --- | --- |
+| CPC 464 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
+| CPC 6128 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 464 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 464 headerless import | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
@@ -109,7 +143,8 @@ alone, a matching binary payload, or a boot prompt cannot pass the test.
 The unsupported-token run stops when the expected syntax error appears.
 Individual transcripts are saved as `464-amsdos.txt`,
 `464-headerless-import.txt`, `6128-amsdos.txt`, `6128-headerless-import.txt`,
-`6128-basic11.txt`, and `464-basic11-rejected.txt` in the generated directory.
+`6128-basic11.txt`, `464-basic11-rejected.txt`, `464-exported-dsk.txt`, and
+`6128-exported-dsk.txt` in the generated directory.
 
 To inspect the same fixtures in a graphical emulator with AMSDOS support,
 select the corresponding ROM/model (enable a disk expansion for a 464),

@@ -92,9 +92,9 @@ def convert(source, model, output, raw=False):
     return subprocess.run(command, capture_output=True, text=True, timeout=20)
 
 
-def run_case(model, name, file, expected):
+def run_case(model, name, file, expected, image=None):
     disk = WORK / f"{model}-{name}.dsk"
-    disk.write_bytes(disk_image(file))
+    disk.write_bytes(disk_image(file) if image is None else image)
     result = subprocess.run([str(WORK / "cpc-emulator"), str(model),
                              str(WORK / "roms"), str(disk), expected],
                             capture_output=True, text=True, timeout=60)
@@ -109,6 +109,15 @@ def main():
     source = WORK / "smoke.bas"
     source.write_text('10 MODE 1\n20 PRINT "CPC EMULATOR OK"\n30 END\n')
     for model in (464, 6128):
+        exported = WORK / "test.dsk"
+        result = subprocess.run(
+            ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
+             "-dsk", "-o", str(exported)],
+            capture_output=True, text=True, timeout=20)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        run_case(model, "exported-dsk", b"", "CPC EMULATOR OK",
+                 image=exported.read_bytes())
         headered = WORK / f"{model}.bas"
         result = convert(source, model, headered)
         if result.returncode:

@@ -185,6 +185,7 @@ function usageHelp($exitCode = 1) {
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
     echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
+    echo "        -dsk    CPC only: make a .DSK disk image holding an AMSDOS BASIC file (named by the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
     echo "Deprecated Flags\n";
     echo "        -3      output a +3DOS compatible file (default is .tap file).\n";
@@ -275,6 +276,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
                 case "-WI" : $parseOptions->wavInvert = true;break;
                 case "-CS" : $parseOptions->commodoreSwapCase = true;break;
                 case "-D" : $parseOptions->outputD64 = true;break;
+                case "-DSK" : $parseOptions->outputDsk = true;break;
                 case "-DN" : $parseOptions->diskName = $needValue($currentParam);break;
                 default: Error("$currentParam is not a valid option");
             }
@@ -314,11 +316,12 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
 // d=on                     : C64 only, make a .D64 disk image holding the program (named by n= or the output file)
+// dsk=on                   : CPC only, make a .DSK disk image holding an AMSDOS BASIC file
 // dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
 //e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
 function parseWebOptions($source, &$parseOptions)
 {
-    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dn'];
+    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dsk','dn'];
     $a = array_change_key_case($source, CASE_UPPER);
     $okUpper = array_map('strtoupper', $ok_key_names);
     foreach(array_keys($a) as $key)
@@ -361,6 +364,7 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("WI",$a) ) $parseOptions->wavInvert = true;
     if (array_key_exists("CS",$a) ) $parseOptions->commodoreSwapCase = true;
     if (array_key_exists("D",$a) ) $parseOptions->outputD64 = true;
+    if (array_key_exists("DSK",$a) ) $parseOptions->outputDsk = true;
     if (array_key_exists("DN",$a) ) $parseOptions->diskName = $a['DN'];
 
     if (!array_key_exists("INPUT",$a) )
@@ -2353,6 +2357,10 @@ function checkOutputFile(&$parseOptions)
                 if($parseOptions->machineType !== "C64" || !$parseOptions->outputD64)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
                 break;
+            case "DSK":
+                if(!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk)
+                    Warning("Use -dsk with a CPC machine to make a DSK disk image.");
+                break;
             case "PRG":
                 if(!isCommodoreMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
@@ -3841,6 +3849,7 @@ $parseOptions->wavRate = 44100;
 $parseOptions->wavInvert = false;
 $parseOptions->commodoreSwapCase = false;
 $parseOptions->outputD64 = false;
+$parseOptions->outputDsk = false;
 $parseOptions->diskName = null;
 $parseOptions->outputPlus3DOSFileMode = false;
 $parseOptions->useLabels = false;
@@ -3881,6 +3890,13 @@ $sinclairBasic = array();
 $sinclairControlCodes = array();
 $sinclairControlValues = array();
 initArrays($sinclairBasicKeywords, $sinclairBasic, $sinclairControlCodes, $sinclairControlValues, $parseOptions);
+if($parseOptions->outputDsk)
+{
+    if(!isCpcMachine($parseOptions->machineType))
+        Error("DSK disk images are only available for Amstrad CPC machines (-m CPC464, CPC664 or CPC6128).");
+    if($parseOptions->outputRawFileMode || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode)
+        Error("Choose DSK output alone; -dsk can't be used with -r, -d, -w, -z or -3.");
+}
 checkOutputFile($parseOptions);
 if($parseOptions->outputD64)
 {

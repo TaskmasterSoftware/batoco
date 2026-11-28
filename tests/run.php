@@ -305,6 +305,98 @@ try {
         }
     }
 
+    // Inspect the on-disk structures independently of the exporter.
+    $inspectCpcDisk = function ($disk, $expectedFile, $name) use ($check) {
+        $check(strlen($disk) === 194816, 'CPC DSK has standard 40-track single-sided size');
+        $check(substr($disk, 0, 34) === str_pad("MV - CPCEMU Disk-File\r\nDisk-Info\r\n", 34, "\0"), 'CPC DSK has the standard disk signature');
+        $check(substr($disk, 48, 4) === pack('CCv', 40, 1, 4864), 'CPC DSK declares its geometry and track size');
+        $data = '';
+        $tracksValid = true;
+        for ($track = 0; $track < 40; $track++) {
+            $start = 256 + $track * 4864;
+            $info = substr($disk, $start, 256);
+            $tracksValid = $tracksValid
+                && substr($info, 0, 12) === "Track-Info\r\n"
+                && substr($info, 16, 8) === pack('C8', $track, 0, 0, 0, 2, 9, 0x4E, 0xE5);
+            for ($sector = 0; $sector < 9; $sector++) {
+                $tracksValid = $tracksValid
+                    && substr($info, 24 + $sector * 8, 8) === pack('C8', $track, 0, 0xC1 + $sector, 2, 0, 0, 0, 0);
+            }
+            $data .= substr($disk, $start + 256, 4608);
+        }
+        $check($tracksValid, 'CPC DSK describes every track and DATA-format sector correctly');
+        $recovered = '';
+        $allocated = array();
+        $extents = (int)ceil(strlen($expectedFile) / 16384);
+        $entriesValid = true;
+        for ($extent = 0; $extent < $extents; $extent++) {
+            $entry = substr($data, $extent * 32, 32);
+            $length = min(16384, strlen($expectedFile) - $extent * 16384);
+            $entriesValid = $entriesValid
+                && substr($entry, 0, 12) === "\0".$name.'BAS'
+                && substr($entry, 12, 4) === pack('C4', $extent, 0, 0, (int)ceil($length / 128));
+            $extentData = '';
+            for ($slot = 0; $slot < 16; $slot++) {
+                $block = ord($entry[16 + $slot]);
+                if ($slot < (int)ceil($length / 1024)) {
+                    $entriesValid = $entriesValid && $block >= 2 && $block < 180 && !isset($allocated[$block]);
+                    $allocated[$block] = true;
+                    $extentData .= substr($data, $block * 1024, 1024);
+                } else {
+                    $entriesValid = $entriesValid && $block === 0;
+                }
+            }
+            $recovered .= substr($extentData, 0, $length);
+        }
+        $check($entriesValid, 'CPC DSK directory has valid names, extents, record counts and unique allocation blocks');
+        $check(substr($data, $extents * 32, 2048 - $extents * 32) === str_repeat("\xE5", 2048 - $extents * 32), 'CPC DSK leaves unused directory entries marked deleted');
+        $check($recovered === $expectedFile, 'CPC DSK file exactly matches ordinary AMSDOS output including its header');
+        $check(substr($recovered, 1, 11) === $name.'BAS', 'CPC DSK directory filename matches its AMSDOS header');
+    };
+    foreach (array('CPC464', 'CPC664', 'CPC6128') as $machine) {
+        $stem = 'disk-'.$machine;
+        $result = $run(array($cpcSample, '-m', $machine, '-o', $stem.'.bas'), $work);
+        $ordinary = file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.bas');
+        $result = $run(array($cpcSample, '-m', $machine, '-dsk', '-o', $stem.'.dsk'), $work);
+        $check($result['status'] === 0, $machine.' supports opt-in DSK output');
+        $disk = file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.dsk');
+        $inspectCpcDisk($disk, $ordinary, 'DISK-CPC');
+        $check(file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.bas') === $ordinary, 'CPC DSK conversion does not modify existing BAS files');
+    }
+    foreach (array(1024, 1025, 16384, 16385, 32768, 32769, 49152, 49280) as $fileLength) {
+        $source = '';
+        $remaining = $fileLength - 128 - 2; // AMSDOS header and program end marker.
+        $line = 1;
+        while ($remaining > 0) {
+            $record = min(247, $remaining);
+            if ($remaining > $record && $remaining - $record < 7) {
+                $record -= 7 - ($remaining - $record);
+            }
+            $source .= $line++.' REM '.str_repeat('X', $record - 7)."\n";
+            $remaining -= $record;
+        }
+        $boundaryInput = $writeFixture('cpc-boundary.bas', $source);
+        $result = $run(array($boundaryInput, '-m', 'CPC6128', '-o', 'boundary.bas'), $work);
+        $ordinary = file_get_contents($work.DIRECTORY_SEPARATOR.'boundary.bas');
+        $check($result['status'] === 0 && strlen($ordinary) === $fileLength, 'CPC boundary fixture has the requested AMSDOS length '.$fileLength);
+        $result = $run(array($boundaryInput, '-m', 'CPC6128', '-dsk', '-o', 'boundary.bas'), $work);
+        $check($result['status'] === 0, 'CPC DSK supports allocation/extent boundary '.$fileLength);
+        $inspectCpcDisk(file_get_contents($work.DIRECTORY_SEPARATOR.'boundary.dsk'), $ordinary, 'BOUNDARY');
+    }
+    foreach (array(array('-m', 'C64'), array('-m', 'SPECTRUM'), array('-m', 'BBCMICRO'),
+        array('-m', 'CPC6128', '-r'), array('-m', 'CPC6128', '-d'),
+        array('-m', 'CPC6128', '-z'), array('-m', 'CPC6128', '-w'),
+        array('-m', 'CPC6128', '-3'), array('-m', 'CPC6128', '-dn', 'NAME')) as $options) {
+        $result = $run(array_merge(array($cpcSample, '-dsk', '-o', 'invalid-dsk.dsk'), $options), $work);
+        $check($result['status'] === 2 && !file_exists($work.DIRECTORY_SEPARATOR.'invalid-dsk.dsk'), 'Invalid DSK combination fails without creating a disk: '.implode(' ', $options));
+    }
+    $result = $run(array($cpcSample, '-m', 'CPC6128', '-dsk'), $work);
+    $check($result['status'] === 0 && is_file($work.DIRECTORY_SEPARATOR.'out.dsk'), 'CPC DSK uses the default output basename');
+    $result = $run(array($cpcSample, '-m', 'CPC6128', '-dsk', '-o', 'my long name!'), $work);
+    $check($result['status'] === 0, 'CPC DSK accepts an output basename without an extension');
+    $namedDisk = file_get_contents($work.DIRECTORY_SEPARATOR.'my long name!.dsk');
+    $check(substr($namedDisk, 513, 11) === 'MY_LONG_BAS', 'CPC DSK normalizes and truncates its internal BAS name to eight characters');
+
     $cpcNumericInput = $writeFixture('cpc-numbers.bas', "10 PRINT 1,255,256,1.5\n20 GOTO 10\n");
     $result = $run(array($cpcNumericInput, '-m', 'CPC464', '-r', '-o', 'cpc-raw.bas'), $work);
     $check($result['status'] === 0, 'CPC raw tokenized output succeeds');
@@ -584,6 +676,12 @@ try {
         ? file_get_contents($work . DIRECTORY_SEPARATOR . 'web-cpc.bas')
         : '';
     $check(substr($webCpc, 0, 9) === "\0WEB-CPC ", 'web mode writes a CPC file with its AMSDOS filename');
+    $response = $httpGet('input=sample.bas&m=CPC6128&dsk=on&o=web-disk.dsk');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-disk.dsk') !== false, 'web mode supports and reports opt-in CPC DSK output');
+    $webDisk = file_get_contents($work.DIRECTORY_SEPARATOR.'web-disk.dsk');
+    $check(strlen($webDisk) === 194816 && substr($webDisk, 513, 11) === 'WEB-DISKBAS', 'web mode writes a CPC disk with its internal BASIC filename');
+    $response = $httpGet('input=sample.bas&m=CPC6128&dsk=on&r=on&o=bad-web.dsk');
+    $check($response['status'] === 400 && !file_exists($work.DIRECTORY_SEPARATOR.'bad-web.dsk'), 'web mode rejects DSK/raw combinations without output');
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

@@ -46,6 +46,9 @@ php batoco.php input.bas -m BBCMICRO -o demo.bbc
 
 # Create a tokenized CPC BASIC file with an AMSDOS header
 php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
+
+# Create a ready-to-mount CPC disk containing DEMO.BAS
+php batoco.php input.bas -m CPC6128 -dsk -o demo.dsk
 ```
 
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
@@ -53,7 +56,8 @@ BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
 UEF image; otherwise the output name is used.
 
 CPC output creates one tokenized `.bas` file with an AMSDOS header. Use `-r`
-for the headerless tokenized program data.
+for the headerless tokenized program data, or `-dsk` for a ready-to-mount
+disk image instead. Mount `demo.dsk` in drive A and enter `RUN"DEMO.BAS"`.
 
 ## Commodore profiles
 
@@ -156,8 +160,16 @@ agreed next-platform order is MSX, Atari 8-bit, Acorn, then Apple.
 
 The default output is a standard tokenized CPC `.BAS` program wrapped in a
 128-byte AMSDOS header, ready to add to a disk image. The headerless tokenized
-program can be written with `-r`; BATOCO does not create DSK disk images or
-cassette/CDT images. BASIC 1.1-only commands and functions are rejected for the
+program can be written with `-r`. Opt in to a single-file DATA-format `.dsk`
+image with `-dsk` (`dsk=on` in web mode); no separate `.bas` file is written.
+The image has 40 tracks, one side and nine 512-byte sectors per track.
+The internal filename uses the output basename, uppercased, with unsupported
+characters replaced by `_`, truncated to eight characters, plus `.BAS`;
+`-n` does not change CPC filenames. The output extension is changed to `.dsk`
+(default `out.dsk`). Do not combine `-dsk` with `-r`, `-d`, `-w`, `-z`, `-3`
+or C64 disk labels (`-dn`). The CPC 464 needs a disk expansion with AMSDOS;
+stock cassette-only machines need a cassette format, which is not generated.
+BASIC 1.1-only commands and functions are rejected for the
 CPC 464 profile. See [detailed CPC format and token notes](documentation/CPC-support.md).
 
 ## BASIC source notes

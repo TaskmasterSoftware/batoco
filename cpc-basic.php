@@ -460,6 +460,39 @@ function cpcBuildAmsdosHeader($program, $filename)
     return $header;
 }
 
+// Standard single-sided, 40-track DATA-format DSK: 9 x 512-byte sectors,
+// 1 KB allocation blocks, two directory blocks and 16 KB CP/M extents.
+function cpcBuildDsk($file, $filename)
+{
+    if(strlen($file) === 0 || strlen($file) > 178 * 1024)
+        Error("CPC disk file must fit the 178 KB DATA-format disk capacity.");
+    $data = str_repeat("\xE5", 40 * 9 * 512);
+    $nextBlock = 2;
+    for($offset = 0, $extent = 0; $offset < strlen($file); $offset += 16384, $extent++)
+    {
+        $length = min(16384, strlen($file) - $offset);
+        $entry = "\0".cpcAmsdosFilename($filename)."BAS";
+        $entry .= chr($extent)."\0\0".chr((int)ceil($length / 128));
+        $blocks = (int)ceil($length / 1024);
+        for($block = 0; $block < 16; $block++)
+            $entry .= $block < $blocks ? chr($nextBlock++) : "\0";
+        $data = substr_replace($data, $entry, $extent * 32, 32);
+    }
+    $data = substr_replace($data, $file, 2048, strlen($file));
+    $header = str_pad("MV - CPCEMU Disk-File\r\nDisk-Info\r\n", 34, "\0");
+    $header .= str_pad("BATOCO", 14, " ").pack("CCv", 40, 1, 4864);
+    $image = str_pad($header, 256, "\0");
+    for($track = 0; $track < 40; $track++)
+    {
+        $info = str_pad("Track-Info\r\n", 16, "\0");
+        $info .= pack("C8", $track, 0, 0, 0, 2, 9, 0x4E, 0xE5);
+        for($sector = 0; $sector < 9; $sector++)
+            $info .= pack("C8", $track, 0, 0xC1 + $sector, 2, 0, 0, 0, 0);
+        $image .= str_pad($info, 256, "\0").substr($data, $track * 4608, 4608);
+    }
+    return $image;
+}
+
 function writeCpcOutputs($basicLines, &$parseOptions)
 {
     if(count($parseOptions->varSpecs) > 0)
@@ -481,6 +514,11 @@ function writeCpcOutputs($basicLines, &$parseOptions)
     $program = cpcEncodeProgram($basicLines, $profile);
     $filename = changeExtension($parseOptions->outputFilename, "bas");
     $output = $parseOptions->outputRawFileMode ? $program : cpcBuildAmsdosHeader($program, $filename).$program;
+    if($parseOptions->outputDsk)
+    {
+        $output = cpcBuildDsk($output, $filename);
+        $filename = changeExtension($filename, "dsk");
+    }
     if(file_put_contents($filename, $output) === false)
         Error("Unable to write ".$filename);
     $parseOptions->outputFilename = $filename;
