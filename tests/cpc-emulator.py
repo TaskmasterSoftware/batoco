@@ -114,6 +114,26 @@ def run_case(model, name, file, expected, image=None):
     print(f"PASS: CPC {model} {name}: {expected}", flush=True)
 
 
+def run_exported_disk(source, model, name, expected, extents=1):
+    # Keep TEST.BAS as the internal name expected by the ROM runner. Mount the
+    # converter's actual image, never the independent single-extent fixture.
+    exported = WORK / "test.dsk"
+    result = subprocess.run(
+        ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
+         "-dsk", "-o", str(exported)],
+        capture_output=True, text=True, timeout=20)
+    if result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    image = exported.read_bytes()
+    # DATA directory starts after the disk and first track headers.
+    directory = image[512:512 + 2048]
+    entries = [directory[pos:pos + 32] for pos in range(0, 2048, 32)
+               if directory[pos] == 0 and directory[pos + 1:pos + 12] == b"TEST    BAS"]
+    if len(entries) != extents or [entry[12] for entry in entries] != list(range(extents)):
+        raise RuntimeError(f"CPC {model} {name}: expected {extents} CP/M extents")
+    run_case(model, name, b"", expected, image=image)
+
+
 def cassette_pulses(image):
     """Independent CDT player: timing -> edges, never decode BASIC or CRCs."""
     if image[:10] != b"ZXTape!\x1a\x01\x14":
@@ -176,16 +196,25 @@ def main():
     run_cassette("multi-block", large + '160 PRINT "TAPE END OK"\n170 END\n', "TAPE END OK")
     source = WORK / "smoke.bas"
     source.write_text('10 MODE 1\n20 PRINT "CPC EMULATOR OK"\n30 END\n')
+    large_source = WORK / "multi-extent.bas"
+    large_source.write_text(
+        "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 1710, 10))
+        + '1710 PRINT "DISK END OK"\n1720 END\n')
     for model in (464, 6128):
-        exported = WORK / "test.dsk"
-        result = subprocess.run(
-            ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
-             "-dsk", "-o", str(exported)],
-            capture_output=True, text=True, timeout=20)
+        run_exported_disk(source, model, "exported-dsk", "CPC EMULATOR OK")
+        large_raw = WORK / f"{model}-multi-extent-raw.bas"
+        result = convert(large_source, model, large_raw, raw=True)
         if result.returncode:
             raise RuntimeError(result.stdout + result.stderr)
-        run_case(model, "exported-dsk", b"", "CPC EMULATOR OK",
-                 image=exported.read_bytes())
+        payload = large_raw.read_bytes()
+        # Leave runtime workspace in both BASIC versions, while putting the
+        # final executable lines beyond two complete 16 KB extents (header
+        # excluded, conservatively). Source length alone cannot prove this.
+        if not (32768 < len(payload) < 36 * 1024
+                and payload.rfind(b"DISK END OK") > 32768):
+            raise RuntimeError(f"CPC {model} multi-extent fixture has unsuitable size or sentinel")
+        run_exported_disk(large_source, model, "exported-dsk-multi-extent",
+                          "DISK END OK", extents=3)
         headered = WORK / f"{model}.bas"
         result = convert(source, model, headered)
         if result.returncode:

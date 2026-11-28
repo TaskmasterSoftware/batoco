@@ -177,6 +177,13 @@ The runner mounts the converter's actual `-dsk` output for both models,
 types `RUN"TEST.BAS"`, and lets the emulated Z80 and original ROMs load and
 execute it. The separate AMSDOS and headerless-import checks retain an
 independent, small single-file DATA-format DSK fixture builder.
+The multi-extent disk case exports 170 numbered `REM` lines containing 200
+`X` characters each, followed by `1710 PRINT "DISK END OK"` and `1720 END`.
+For each model, the runner checks that the tokenized payload exceeds 32 KB
+but stays below 36 KB (leaving BASIC runtime workspace), that the sentinel
+lies beyond 32 KB, and that the actual exported disk has three sequential
+CP/M extents. The ROM must load and execute through the final extent and
+return to `Ready`; the large image is not rebuilt by the fixture builder.
 For cassette checks it types `RUN""`, acknowledges the PLAY prompt, and
 plays the actual exported CDT waveform. It observes the program's success
 message followed by `Ready`, just as in the disk checks.
@@ -215,6 +222,8 @@ Verified in the headless emulator:
 | Stock CPC 464 multi-block CDT | Loaded more than 2 KB, printed `TAPE END OK` from the final block, returned to `Ready` |
 | CPC 464 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
+| CPC 464 with disk expansion, three-extent exported DSK | Printed `DISK END OK` from the final extent, returned to `Ready` |
+| CPC 6128 three-extent exported DSK | Printed `DISK END OK` from the final extent, returned to `Ready` |
 | CPC 464 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 464 headerless import | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
@@ -231,6 +240,9 @@ Individual transcripts are saved as `464-amsdos.txt`,
 `464-headerless-import.txt`, `6128-amsdos.txt`, `6128-headerless-import.txt`,
 `6128-basic11.txt`, `464-basic11-rejected.txt`, `464-exported-dsk.txt`, and
 `6128-exported-dsk.txt` in the generated directory.
+The large-disk transcripts are `464-exported-dsk-multi-extent.txt` and
+`6128-exported-dsk-multi-extent.txt`, with corresponding `.dsk` images.
+Disk runs allow up to 30 emulated seconds for loading and execution.
 The cassette transcripts are `464-cassette-smoke.txt` and
 `464-cassette-multi-block.txt`. Cassette runs allow up to 180 emulated seconds
 and retain the 60-second wall-clock timeout per invocation.

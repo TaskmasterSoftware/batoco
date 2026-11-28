@@ -147,7 +147,8 @@ int main(int argc, char **argv) {
         run_ms(180000);
     } else {
         type("RUN\"TEST.BAS\"\r");
-        run_ms(6000);
+        /* Allow the ROM to read several CP/M extents before BASIC executes. */
+        run_ms(30000);
     }
     printf("%s\n", transcript);
     const char *banner = !strcmp(argv[1], "464") ? "BASIC 1.0" : "BASIC 1.1";
