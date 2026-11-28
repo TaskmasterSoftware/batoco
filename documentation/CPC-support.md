@@ -295,6 +295,30 @@ requires execution of the original firmware's `CAS IN OPEN` (`&BC77`) and
 `CAS IN DIRECT` (`&BC83`) entries and consumption of cassette pulse data or
 WAV samples with detected transitions.
 
+### WAV container checks
+
+Run just the RIFF/PCM container regressions (also included in the full command):
+
+```sh
+python3 tests/cpc-emulator.py --wav-containers
+```
+
+The C runner's `--check-wav-container FILE` mode uses the same WAV parser as
+original-ROM playback, without booting firmware or decoding cassette records.
+Generated fixtures check truncated headers and chunk payloads, inconsistent
+RIFF/chunk lengths, missing or duplicate `fmt `/`data` chunks, unsupported
+PCM fields, sample-rate limits, and missing odd-length padding. Invalid inputs
+must return exit status 2 with a diagnostic and no playback output; signals,
+timeouts, and silent acceptance fail the test.
+
+Valid cases compare every extracted PCM byte and every thresholded sample
+played through the sample deck. They include single-sample audio, even/odd
+data lengths, padded format extensions, and metadata before and after audio,
+so metadata and pad bytes cannot silently become samples. Generated fixtures
+stay in `generated-artifacts/cpc-emulator/wav-container-*.wav`.
+These checks do not exercise damaged cassette records, CRC rejection, or
+completion of a BASIC program.
+
 ### Damaged cassette checks
 
 Run just the negative cassette checks (also included in the full command):

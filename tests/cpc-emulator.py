@@ -544,8 +544,118 @@ def run_damaged_cassette_cases():
         print(f"PASS: CPC {model} damaged-tape oracle rejects program execution", flush=True)
 
 
+def run_wav_container_cases():
+    """RIFF/PCM boundaries only: no cassette records, CRCs or BASIC execution."""
+    def chunk(tag, payload, pad=b"\0"):
+        return tag + struct.pack("<I", len(payload)) + payload + (pad if len(payload) & 1 else b"")
+
+    def riff(*chunks):
+        body = b"WAVE" + b"".join(chunks)
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    def pcm(encoding=1, channels=1, rate=44100, byte_rate=None, align=1, bits=8):
+        return struct.pack("<HHIIHH", encoding, channels, rate,
+                           rate if byte_rate is None else byte_rate, align, bits)
+
+    # Values straddle the unsigned midpoint; odd data size exposes padding leaks.
+    samples = bytes([0, 255, 127, 128, 64, 192, 1])
+    fmt = chunk(b"fmt ", pcm())
+    data = chunk(b"data", samples)
+    valid = riff(fmt, data)
+    metadata = chunk(b"JUNK", b"\xff\0\xff") + chunk(b"LIST", b"INFOtest")
+    positive = {
+        "canonical-odd-data": (valid, 44100, samples),
+        "single-low-sample": (riff(fmt, chunk(b"data", b"\x7f")), 44100, b"\x7f"),
+        "single-high-sample": (riff(fmt, chunk(b"data", b"\x80")), 44100, b"\x80"),
+        "even-data": (riff(fmt, chunk(b"data", samples[:-1])), 44100, samples[:-1]),
+        "metadata-around-audio": (riff(metadata, fmt, metadata, data, metadata), 44100, samples),
+        "odd-format-extension": (riff(chunk(b"fmt ", pcm() + b"\xff"), data), 44100, samples),
+        "data-before-format": (riff(data, fmt), 44100, samples),
+        "empty-metadata": (riff(chunk(b"JUNK", b""), fmt, data), 44100, samples),
+        "minimum-rate": (riff(chunk(b"fmt ", pcm(rate=8000)), data), 8000, samples),
+        "maximum-rate": (riff(chunk(b"fmt ", pcm(rate=192000)), data), 192000, samples),
+    }
+    negative = {
+        "wrong-riff-tag": b"RIFX" + valid[4:],
+        "wrong-wave-tag": valid[:8] + b"AVI " + valid[12:],
+        "riff-length-too-short": valid[:4] + struct.pack("<I", len(valid) - 9) + valid[8:],
+        "riff-length-too-long": valid[:4] + struct.pack("<I", len(valid) - 7) + valid[8:],
+        "riff-length-overflow": valid[:4] + b"\xff" * 4 + valid[8:],
+        "unaccounted-trailing-bytes": valid + b"\0\0",
+        "no-chunks": riff(),
+        "missing-format": riff(data),
+        "missing-data": riff(fmt),
+        "duplicate-format": riff(fmt, fmt, data),
+        "duplicate-data": riff(fmt, data, data),
+        # Duplicates after a complete valid pair must not be silently ignored.
+        "late-format": riff(fmt, data, fmt),
+        "empty-data": riff(fmt, chunk(b"data", b"")),
+        "missing-data-pad": riff(fmt, chunk(b"data", samples, pad=b"")),
+        "missing-metadata-pad": riff(fmt, data, chunk(b"JUNK", b"x", pad=b"")),
+        "missing-interior-pad": riff(chunk(b"JUNK", b"x", pad=b""), fmt, data),
+    }
+    # Truncations with both stale and corrected RIFF lengths test the outer
+    # length guard and inner chunk bounds separately, including partial headers.
+    for length in range(12):
+        negative[f"short-riff-header-{length}"] = valid[:length]
+    for tag, payload in ((b"fmt ", pcm()), (b"data", samples), (b"JUNK", b"metadata")):
+        prefix = b"" if tag == b"fmt " else fmt
+        if tag == b"JUNK":
+            prefix += data
+        for length in range(1, 8):
+            negative[f"{tag.hex()}-short-header-{length}"] = riff(prefix, chunk(tag, payload)[:length])
+        for length in (0, len(payload) - 1):
+            truncated = tag + struct.pack("<I", len(payload)) + payload[:length]
+            negative[f"{tag.hex()}-short-payload-{length}"] = riff(prefix, truncated)
+        negative[f"{tag.hex()}-oversized"] = riff(prefix, tag + b"\xff" * 4)
+    for length in range(16):
+        negative[f"short-format-{length}"] = riff(chunk(b"fmt ", pcm()[:length]), data)
+    for label, fields in {
+        "float": {"encoding": 3}, "extensible": {"encoding": 0xfffe},
+        "encoding-high-byte": {"encoding": 257},
+        "no-channels": {"channels": 0}, "stereo": {"channels": 2},
+        "channels-high-byte": {"channels": 257},
+        "16-bit": {"bits": 16}, "bits-high-byte": {"bits": 264},
+        "zero-alignment": {"align": 0}, "wrong-alignment": {"align": 2},
+        "alignment-high-byte": {"align": 257},
+        "zero-rate": {"rate": 0}, "rate-below-minimum": {"rate": 7999},
+        "rate-above-maximum": {"rate": 192001}, "rate-overflow": {"rate": 0xffffffff},
+        "zero-byte-rate": {"byte_rate": 0}, "wrong-byte-rate": {"byte_rate": 44101},
+    }.items():
+        negative[label] = riff(chunk(b"fmt ", pcm(**fields)), data)
+    negative["physical-truncation"] = valid[:-2]
+
+    for name, (container, rate, expected_samples) in positive.items():
+        path = WORK / f"wav-container-{name}.wav"
+        path.write_bytes(container)
+        result = subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-container", str(path)],
+                                capture_output=True, text=True, timeout=10)
+        expected = (f"WAV rate={rate} samples={len(expected_samples)}\n"
+                    + expected_samples.hex() + "\n"
+                    + "".join("1" if value >= 128 else "0" for value in expected_samples) + "\n")
+        if result.returncode != 0 or result.stdout != expected or result.stderr:
+            raise RuntimeError(f"WAV container {name}: incorrect samples/playback:\n{result}")
+        print(f"PASS: WAV container {name}: exact PCM bytes and playback levels", flush=True)
+    for name, container in negative.items():
+        path = WORK / f"wav-container-{name}.wav"
+        path.write_bytes(container)
+        result = subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-container", str(path)],
+                                capture_output=True, text=True, timeout=10)
+        # Exact exit status excludes signals, loader failures and false passes.
+        diagnostic = ("Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n"
+                      if container else f"Empty or oversized input: {path}\n")
+        if (result.returncode != 2 or result.stdout
+                or result.stderr != diagnostic):
+            raise RuntimeError(f"WAV container {name}: not a clean parser rejection:\n{result}")
+        print(f"PASS: WAV container {name}: rejected clearly (exit 2)", flush=True)
+    print(f"PASS: WAV containers: {len(positive)} valid, {len(negative)} invalid", flush=True)
+
+
 def main():
     prepare()
+    if sys.argv[1:] == ["--wav-containers"]:
+        run_wav_container_cases()
+        return
     if sys.argv[1:] == ["--wav-motor"]:
         subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-motor"],
                        check=True, timeout=30)
@@ -557,7 +667,8 @@ def main():
         run_cassette_filename_cases()
         return
     if sys.argv[1:]:
-        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names|--wav-motor]")
+        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names|--wav-motor|--wav-containers]")
+    run_wav_container_cases()
     subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-motor"],
                    check=True, timeout=30)
     run_cassette_filename_cases()

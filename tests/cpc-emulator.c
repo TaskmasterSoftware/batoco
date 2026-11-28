@@ -288,6 +288,36 @@ static bool open_wav(chips_range_t file) {
     return true;
 }
 
+static bool validate_wav(chips_range_t file) {
+    if (open_wav(file)) return true;
+    fprintf(stderr, "Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n");
+    return false;
+}
+
+/* Container-only probe: use the real parser and sample deck, without booting
+ * firmware or interpreting cassette records. Python checks every sample byte
+ * and thresholded level against an independently constructed fixture.
+ */
+static int check_wav_container(const char *path) {
+    chips_range_t file = read_file(path, 64 * 1024 * 1024);
+    if (!validate_wav(file)) {
+        free((void *)file.ptr);
+        return 2;
+    }
+    printf("WAV rate=%u samples=%zu\n", wav_rate, wav_size);
+    for (size_t i = 0; i < wav_size; i++) printf("%02x", wav_samples[i]);
+    putchar('\n');
+    tape_active = true;
+    cpc.ppi.pins = I8255_PC4;
+    for (size_t i = 0; i < wav_size; i++) {
+        while (wav_pos < i) tape_tick();
+        putchar(cassette_input() ? '1' : '0');
+    }
+    putchar('\n');
+    free((void *)file.ptr);
+    return 0;
+}
+
 static void run_ms(unsigned ms) {
     for (unsigned i = 0; i < ms && !stopped; i += 10) cpc_exec(&cpc, 10000);
 }
@@ -324,6 +354,7 @@ static bool check_664_mapping(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--check-wav-motor")) return check_wav_motor_gate();
+    if (argc == 3 && !strcmp(argv[1], "--check-wav-container")) return check_wav_container(argv[2]);
     if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
         fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME|--tape-filename CASSETTE-NAME]\n");
@@ -392,8 +423,7 @@ int main(int argc, char **argv) {
     chips_range_t disk = read_file(argv[3], wav ? 64 * 1024 * 1024 : 1024 * 1024);
     unsigned cassette_budget = 180000;
     if (wav) {
-        if (!open_wav(disk)) {
-            fprintf(stderr, "Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n");
+        if (!validate_wav(disk)) {
             return 2;
         }
     } else if (cassette) {
