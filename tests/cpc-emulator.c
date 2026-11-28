@@ -234,16 +234,28 @@ static bool check_664_mapping(void) {
 int main(int argc, char **argv) {
     if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME]\n");
+        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME|--tape-filename CASSETTE-NAME]\n");
         return 2;
     }
     bool wav = argc == 6 && !strcmp(argv[5], "wav");
     damaged_tape = argc == 6 && !strcmp(argv[5], "damaged-tape");
-    bool cassette = wav || damaged_tape || (argc == 6 && !strcmp(argv[5], "tape"));
+    bool named_tape = argc == 7 && !strcmp(argv[5], "--tape-filename");
+    bool cassette = wav || damaged_tape || named_tape
+        || (argc == 6 && !strcmp(argv[5], "tape"));
     bool named_disk = argc == 7 && !strcmp(argv[5], "--filename");
-    if ((argc == 6 && !cassette) || (argc == 7 && !named_disk)
+    if ((argc == 6 && !cassette) || (argc == 7 && !named_disk && !named_tape)
             || (!cassette && !strcmp(argv[1], "664"))) return 2;
     const char *filename = named_disk ? argv[6] : "TEST.BAS";
+    const char *tape_filename = named_tape ? argv[6] : "";
+    /* Exported cassette names are at most 16 normalized characters. Never
+     * allow quotes or control characters to inject another BASIC command.
+     */
+    if (named_tape && (!strlen(tape_filename) || strlen(tape_filename) > 16
+            || strspn(tape_filename, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+                != strlen(tape_filename))) {
+        fprintf(stderr, "Expected a normalized cassette name of 1..16 characters\n");
+        return 2;
+    }
     /* Keep a supplied disk name inside one quoted RUN command. */
     if (!cassette && (!strlen(filename) || strlen(filename) > 12
             || strspn(filename, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_!#$%&'()@^{}~-.")
@@ -315,7 +327,9 @@ int main(int argc, char **argv) {
     run_ms(3000);
     if (cassette) {
         if (disk_firmware) type("|TAPE\r");
-        type("RUN\"\"\r");
+        char command[32];
+        snprintf(command, sizeof(command), "RUN\"%s\"\r", tape_filename);
+        type(command);
         run_ms(500);
         tape_active = true;
         type(" ");
@@ -331,6 +345,10 @@ int main(int argc, char **argv) {
     const char *banner = !strcmp(argv[1], "464") ? "BASIC 1.0" : "BASIC 1.1";
     bool passed = stopped && strstr(transcript, banner);
     if (cassette) {
+        if (named_tape) {
+            fprintf(stderr, "Cassette selection: RUN\"%s\"; |TAPE=%d\n",
+                    tape_filename, disk_firmware);
+        }
         fprintf(stderr, "Cassette ROM calls: CAS IN OPEN=%d CAS IN DIRECT=%d; ",
                 cassette_open, cassette_direct);
         if (wav) {

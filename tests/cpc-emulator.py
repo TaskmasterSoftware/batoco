@@ -357,6 +357,80 @@ def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inve
     print(f"PASS: CPC {model} cassette {name} {transport} ({blocks} blocks): {expected}", flush=True)
 
 
+def check_cassette_selection(result, expected, forbidden):
+    """Require runtime output and final prompt; a typed RUN is not execution."""
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if (result.returncode or lines[-2:] != [expected, "Ready"]
+            or lines.count(expected) != 1 or forbidden in result.stdout):
+        raise RuntimeError(f"Wrong cassette selected or execution incomplete:\n"
+                           f"{result.stdout}{result.stderr}")
+
+
+def run_cassette_filename_cases():
+    # Both programs are actual -cdt exports. Only their container headers are
+    # removed when joining the deck; firmware sees pulses, not decoded names.
+    cases = [
+        ("normalized", "other.cdt", "OTHER", "wanted.cdt", "WANTED"),
+        # Differ only at character 16: a prefix-only comparison must fail.
+        ("sixteen", "abcdefghijklmnoq.cdt", "ABCDEFGHIJKLMNOQ",
+         "abcdefghijklmnop-extra.cdt", "ABCDEFGHIJKLMNOP"),
+    ]
+    for model in (464, 664, 6128):
+        for name, wrong_basename, wrong_name, basename, filename in cases:
+            directory = WORK / f"{model}-cassette-name-{name}"
+            directory.mkdir(exist_ok=True)
+            exports = []
+            for output_name, stored_name, role in (
+                    (wrong_basename, wrong_name, "DECOY"),
+                    (basename, filename, "TARGET")):
+                source = directory / f"{role.lower()}.bas"
+                # Assemble the marker at runtime, rather than simply finding
+                # a source literal or echo of the requested cassette name.
+                source.write_text(f'10 MODE 1\n20 a$="{role}"\n'
+                                  '30 a$=a$+" RAN"\n40 PRINT a$\n50 END\n')
+                output = directory / output_name
+                result = subprocess.run(
+                    ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
+                     "-cdt", "-o", str(output)], capture_output=True, text=True, timeout=20)
+                if result.returncode:
+                    raise RuntimeError(result.stdout + result.stderr)
+                image = output.read_bytes()
+                # Initial pause (3), turbo record header (19), sync byte (1).
+                # Assert the actual export's name, not a hand-built replacement.
+                if (image[:13] != b"ZXTape!\x1a\x01\x14\x20\xd0\x07"
+                        or image[13] != 0x11 or image[32] != 0x2C
+                        or image[33:49] != stored_name.encode().ljust(16, b"\0")):
+                    raise RuntimeError(f"Unexpected exported cassette name: {output}")
+                exports.append(image)
+            combined = exports[0] + exports[1][10:]
+            (directory / "combined.cdt").write_bytes(combined)
+            deck = directory / "combined.pulses"
+            deck.write_bytes(cassette_pulses(combined))
+            for selection, requested, expected, forbidden in (
+                    ("target", filename, "TARGET RAN", "DECOY RAN"),
+                    ("decoy", wrong_name, "DECOY RAN", "TARGET RAN"),
+                    ("wildcard", None, "DECOY RAN", "TARGET RAN")):
+                command = [str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
+                           str(deck), expected]
+                command += ["--tape-filename", requested] if requested else ["tape"]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+                (directory / f"{selection}.txt").write_text(result.stdout + result.stderr)
+                check_cassette_selection(result, expected, forbidden)
+                if requested and (f'Cassette selection: RUN"{requested}"; '
+                                  f'|TAPE={int(model != 464)}') not in result.stderr:
+                    raise RuntimeError("Named cassette command/transport was not confirmed")
+                # The same real trace must not be accepted for the other
+                # program. This guards the selection oracle's negative path.
+                try:
+                    check_cassette_selection(result, forbidden, expected)
+                except RuntimeError:
+                    pass
+                else:
+                    raise RuntimeError("Cassette selection oracle accepted the wrong program")
+                print(f"PASS: CPC {model} cassette name {name} {selection}: "
+                      f"{expected}, Ready", flush=True)
+
+
 def damaged_tape_variants(image):
     """Mutate transport CRC bytes only, or stop the deck mid-record.
 
@@ -475,8 +549,12 @@ def main():
     if sys.argv[1:] == ["--damaged-tapes"]:
         run_damaged_cassette_cases()
         return
+    if sys.argv[1:] == ["--cassette-names"]:
+        run_cassette_filename_cases()
+        return
     if sys.argv[1:]:
-        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes]")
+        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names]")
+    run_cassette_filename_cases()
     run_damaged_cassette_cases()
     run_disk_filename_cases()
     run_execution_cases()

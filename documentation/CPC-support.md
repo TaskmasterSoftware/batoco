@@ -330,6 +330,29 @@ partial output is retained on host timeout. A quiet transcript alone cannot
 pass. These digital tests do not verify analogue tape playback or recovery
 after supplying a replacement tape.
 
+### Named cassette selection
+
+The full emulator check also plays two differently named, actual `-cdt` exports
+on each original-ROM model (464, 664 and 6128). It types `RUN"name"` to skip
+the first program and execute the second, using `|TAPE` first when AMSDOS is
+present. Cases cover an uppercased output basename and a truncated 16-character
+name whose decoy differs only at character 16. The exported headers are checked
+before conversion to pulses; the ROM itself performs filename selection.
+
+Each case also selects the decoy explicitly and through `RUN""` on the same
+deck. These controls must execute only the first program. All runs require the
+selected program's runtime-built marker followed by `Ready`, reject the other
+program's marker, and check that the same transcript cannot pass for the other
+program. Run only these checks with:
+
+```sh
+python3 tests/cpc-emulator.py --cassette-names
+```
+
+Exported images, combined decks, pulses and transcripts remain under
+`generated-artifacts/cpc-emulator/<model>-cassette-name-<case>/`.
+These are digital pulse tests, not physical cassette playback checks.
+
 ### Programs and observed results
 
 Five execution cases also run under both the original 464 BASIC 1.0 and
