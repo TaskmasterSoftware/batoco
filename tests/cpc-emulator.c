@@ -1,0 +1,121 @@
+/*
+ * Headless integration test using floooh/chips (zlib licence) and original
+ * Locomotive BASIC ROMs. Dependencies are fetched by cpc-emulator.py.
+ * No BASIC interpreter or firmware file-loading routines are replaced.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHIPS_IMPL
+#include "chips/chips_common.h"
+#include "chips/z80.h"
+#include "chips/ay38910.h"
+#include "chips/i8255.h"
+#include "chips/mc6845.h"
+#include "chips/am40010.h"
+#include "chips/upd765.h"
+#include "chips/mem.h"
+#include "chips/kbd.h"
+#include "chips/clk.h"
+#include "chips/fdd.h"
+#include "chips/fdd_cpc.h"
+#include "systems/cpc.h"
+
+static cpc_t cpc;
+static bool stopped;
+static bool output_fetch;
+static char transcript[32768];
+static size_t transcript_size;
+static const char *expected_output;
+static bool expect_error;
+
+/* Observe the firmware TXT OUTPUT entry; do not alter CPU execution. */
+static void trace(void *unused, uint64_t pins) {
+    (void) unused;
+    bool fetch = (pins & (Z80_M1 | Z80_MREQ | Z80_RD))
+        == (Z80_M1 | Z80_MREQ | Z80_RD) && Z80_GET_ADDR(pins) == 0xBB5A;
+    if (fetch && !output_fetch && transcript_size + 1 < sizeof(transcript)) {
+        unsigned char ch = cpc.cpu.a;
+        if (ch == 13 || ch == 10 || (ch >= 32 && ch < 127)) {
+            transcript[transcript_size++] = (char) ch;
+            transcript[transcript_size] = 0;
+            char *matched = strstr(transcript, expected_output);
+            if (matched && (expect_error || strstr(matched, "Ready"))) stopped = true;
+        }
+    }
+    output_fetch = fetch;
+}
+
+static chips_range_t read_file(const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (!file) { perror(path); exit(2); }
+    if (fseek(file, 0, SEEK_END)) exit(2);
+    long size = ftell(file);
+    if (size <= 0 || size > 1024 * 1024 || fseek(file, 0, SEEK_SET)) exit(2);
+    void *data = malloc((size_t) size);
+    if (!data || fread(data, 1, (size_t) size, file) != (size_t) size) exit(2);
+    fclose(file);
+    return (chips_range_t){ .ptr = data, .size = (size_t) size };
+}
+
+static void run_ms(unsigned ms) {
+    for (unsigned i = 0; i < ms && !stopped; i += 10) cpc_exec(&cpc, 10000);
+}
+
+static void type(const char *text) {
+    for (; *text; text++) {
+        cpc_key_down(&cpc, *text);
+        run_ms(80);
+        cpc_key_up(&cpc, *text);
+        run_ms(80);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc != 5 || (strcmp(argv[1], "464") && strcmp(argv[1], "6128"))) {
+        fprintf(stderr, "Usage: cpc-emulator 464|6128 ROM-DIRECTORY DISK EXPECTED-OUTPUT\n");
+        return 2;
+    }
+    expected_output = argv[4];
+    expect_error = !strcmp(expected_output, "Syntax error in 10");
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/cpc%s_os.bin", argv[2], argv[1]);
+    chips_range_t os = read_file(path);
+    snprintf(path, sizeof(path), "%s/cpc%s_basic.bin", argv[2], argv[1]);
+    chips_range_t basic = read_file(path);
+    snprintf(path, sizeof(path), "%s/cpc6128_amsdos.bin", argv[2]);
+    chips_range_t amsdos = read_file(path);
+    if (os.size != 16384 || basic.size != 16384 || amsdos.size != 16384) return 2;
+    /*
+     * The 6128 hardware core provides the FDC and expansion-ROM selection.
+     * With the original 464 OS/BASIC this is a 464 + disk expansion check:
+     * BASIC 1.0 runs unchanged, not the 6128 BASIC ROM.
+     */
+    cpc_desc_t desc = {
+        .type = CPC_TYPE_6128,
+        .debug = { .callback = { .func = trace }, .stopped = &stopped },
+        .roms.cpc6128 = { .os = os, .basic = basic, .amsdos = amsdos }
+    };
+    cpc_init(&cpc, &desc);
+    chips_range_t disk = read_file(argv[3]);
+    if (!cpc_insert_disc(&cpc, disk)) {
+        fprintf(stderr, "Could not insert test disk\n");
+        return 2;
+    }
+    run_ms(3000);
+    type("RUN\"TEST.BAS\"\r");
+    run_ms(6000);
+    printf("%s\n", transcript);
+    const char *banner = !strcmp(argv[1], "464") ? "BASIC 1.0" : "BASIC 1.1";
+    bool passed = stopped && strstr(transcript, banner);
+    if (!expect_error && (strstr(transcript, "error") || strstr(transcript, "Improper"))) {
+        passed = false;
+    }
+    if (expect_error && strstr(transcript, "BASIC 1.1 OK")) passed = false;
+    cpc_discard(&cpc);
+    free((void *) os.ptr);
+    free((void *) basic.ptr);
+    free((void *) amsdos.ptr);
+    free((void *) disk.ptr);
+    return passed ? 0 : 1;
+}

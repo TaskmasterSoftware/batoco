@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Run generated CPC BASIC in the original ROMs, using a pinned chips core.
+
+Requires Python 3, PHP and a C compiler. Network access is needed on the first
+run only; third-party sources, ROMs and outputs stay in generated-artifacts/.
+"""
+import hashlib
+import io
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tarfile
+import urllib.request
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+WORK = ROOT / "generated-artifacts" / "cpc-emulator"
+CHIPS = "7ef8776f637a6424ac615da64de6b968b06de791"
+ROMS = "66e33887371ef7b2e4daa21e8e0902f676d0b72a"
+ROM_HASHES = {
+    "cpc464_basic": "4b650a78149b1c679224621473594c0e15b97a0113bbe73c0c8d51ef14bfb77e",
+    "cpc464_os": "edca8a0beddc281f2c72d74d783356fa670833cbdedda167c544264f1876c85d",
+    "cpc6128_amsdos": "ea65e0fb44ee93ede4b6c507509b7e5ddf497fb7155023bea91ef229469fa04d",
+    "cpc6128_basic": "58503070d553d7152a2dbce40976418281a8bf1f4a5a7ede75269f2e39275977",
+    "cpc6128_os": "ce133ea170940147f6c73d6c9f9e7a05be81fc8ff9aae8386011c47e593852bf",
+}
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+
+def prepare():
+    WORK.mkdir(parents=True, exist_ok=True)
+    source = WORK / "chips"
+    if not source.exists():
+        archive = fetch(f"https://github.com/floooh/chips/archive/{CHIPS}.tar.gz")
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+            tar.extractall(WORK, filter="data")
+        (WORK / f"chips-{CHIPS}").rename(source)
+    roms = WORK / "roms"
+    roms.mkdir(exist_ok=True)
+    for name, expected in ROM_HASHES.items():
+        path = roms / f"{name}.bin"
+        if not path.exists():
+            path.write_bytes(fetch(
+                f"https://raw.githubusercontent.com/floooh/chips-test/{ROMS}"
+                f"/examples/roms/{name}.bin"))
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise RuntimeError(f"ROM checksum mismatch: {path}")
+    compiler = os.environ.get("CC", "cc")
+    subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
+                    f"-I{source}", str(ROOT / "tests/cpc-emulator.c"),
+                    "-lm", "-o", str(WORK / "cpc-emulator")], check=True, timeout=120)
+
+
+def disk_image(file):
+    """One-file, one-extent DATA-format disk fixture, not a production exporter."""
+    if len(file) > 16384:
+        raise ValueError("Test fixture must fit one CP/M extent")
+    data = bytearray(b"\xe5" * (40 * 9 * 512))
+    blocks = (len(file) + 1023) // 1024
+    entry = bytearray(32)
+    entry[1:12] = b"TEST    BAS"
+    entry[15] = (len(file) + 127) // 128
+    entry[16:16 + blocks] = bytes(range(2, 2 + blocks))
+    data[:32] = entry
+    data[2048:2048 + len(file)] = file
+    header = bytearray(256)
+    header[:34] = b"MV - CPCEMU Disk-File\r\nDisk-Info\r\n"
+    header[34:48] = b"BATOCO TEST   "
+    header[48:52] = struct.pack("<BBH", 40, 1, 256 + 9 * 512)
+    image = header
+    for track in range(40):
+        info = bytearray(256)
+        info[:12] = b"Track-Info\r\n"
+        info[16:24] = bytes([track, 0, 0, 0, 2, 9, 0x4e, 0xe5])
+        for sector in range(9):
+            info[24 + sector * 8:32 + sector * 8] = bytes(
+                [track, 0, 0xc1 + sector, 2, 0, 0, 0, 0])
+        image += info + data[track * 4608:(track + 1) * 4608]
+    return image
+
+
+def convert(source, model, output, raw=False):
+    command = ["php", str(ROOT / "batoco.php"), str(source),
+               "-m", f"CPC{model}", "-o", str(output)]
+    if raw:
+        command.append("-r")
+    return subprocess.run(command, capture_output=True, text=True, timeout=20)
+
+
+def run_case(model, name, file, expected):
+    disk = WORK / f"{model}-{name}.dsk"
+    disk.write_bytes(disk_image(file))
+    result = subprocess.run([str(WORK / "cpc-emulator"), str(model),
+                             str(WORK / "roms"), str(disk), expected],
+                            capture_output=True, text=True, timeout=60)
+    (WORK / f"{model}-{name}.txt").write_text(result.stdout + result.stderr)
+    if result.returncode:
+        raise RuntimeError(f"{model} {name} failed:\n{result.stdout}{result.stderr}")
+    print(f"PASS: CPC {model} {name}: {expected}", flush=True)
+
+
+def main():
+    prepare()
+    source = WORK / "smoke.bas"
+    source.write_text('10 MODE 1\n20 PRINT "CPC EMULATOR OK"\n30 END\n')
+    for model in (464, 6128):
+        headered = WORK / f"{model}.bas"
+        result = convert(source, model, headered)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        run_case(model, "amsdos", headered.read_bytes(), "CPC EMULATOR OK")
+        raw = WORK / f"{model}-raw.bas"
+        result = convert(source, model, raw, raw=True)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        # Headerless tokenized data is not an AMSDOS file. Add only a transport
+        # header; use the actual -r bytes unchanged as the BASIC payload.
+        header = headered.read_bytes()[:128]
+        if headered.read_bytes()[128:] != raw.read_bytes():
+            raise RuntimeError("Raw output differs from AMSDOS BASIC payload")
+        run_case(model, "headerless-import", header + raw.read_bytes(),
+                 "CPC EMULATOR OK")
+    source11 = WORK / "basic11.bas"
+    source11.write_text('10 FRAME\n20 PRINT "BASIC 1.1 OK"\n30 END\n')
+    output11 = WORK / "basic11-output.bas"
+    result = convert(source11, 6128, output11)
+    if result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    run_case(6128, "basic11", output11.read_bytes(), "BASIC 1.1 OK")
+    rejected = WORK / "basic10-rejected.bas"
+    rejected.unlink(missing_ok=True)
+    result = convert(source11, 464, rejected)
+    if result.returncode != 2 or rejected.exists() or "FRAME" not in result.stdout + result.stderr:
+        raise RuntimeError("CPC464 did not reject FRAME cleanly")
+    print("PASS: CPC 464 converter rejected BASIC 1.1 FRAME", flush=True)
+    run_case(464, "basic11-rejected", output11.read_bytes(), "Syntax error in 10")
+    print("All CPC emulator checks passed.", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        sys.exit(1)

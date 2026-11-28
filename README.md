@@ -116,6 +116,16 @@ programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
 options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers, and
 raw tokenized output; and web mode input/output filename restrictions.
 
+An optional original-ROM CPC integration check loads and runs generated files:
+
+```sh
+python3 tests/cpc-emulator.py
+```
+
+It requires a C compiler and downloads pinned emulator sources and ROMs on its
+first run. See [CPC emulator checks](documentation/CPC-support.md#repeatable-emulator-check)
+for requirements, model/import limitations, and expected results.
+
 ## BBC profiles
 
 | Machine option | BASIC ROM | UEF target | Default tape load/exec address |
