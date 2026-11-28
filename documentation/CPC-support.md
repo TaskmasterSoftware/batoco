@@ -295,6 +295,41 @@ requires execution of the original firmware's `CAS IN OPEN` (`&BC77`) and
 `CAS IN DIRECT` (`&BC83`) entries and consumption of cassette pulse data or
 WAV samples with detected transitions.
 
+### Damaged cassette checks
+
+Run just the negative cassette checks (also included in the full command):
+
+```sh
+python3 tests/cpc-emulator.py --damaged-tapes
+```
+
+These are separate from valid single-/multi-block loads and WAV playback.
+For each original 464, 664 and 6128 ROM set, a two-block control must first
+execute an early `DAMAGED PROGRAM START` line and a final
+`DAMAGED PROGRAM END` line beyond 2 KB. The negative cases then flip just
+one CRC bit in the first header, first data record, or second data record,
+or interrupt the CDT-derived pulse deck mid-header, mid-first-data, or
+mid-second-data. Truncated decks stop halfway through a pulse; their retained
+CDT is the intact source, not an invalid container rejected by the host parser.
+CRC variants retain the mutated CDT as well as the played pulses.
+
+Neither executable marker may appear. The runner observes the unmodified
+firmware's cassette call/return boundaries and carry flag: it requires either
+a failed call or an outstanding loader call with the motor on after all
+pulses have ended. A successful `CAS IN DIRECT` return is a failure, even
+without the final sentinel. Each run has a pulse-duration-based emulation
+budget plus 15 seconds for retries, capped at 180 seconds, and a separate
+60-second host timeout. Negative mode is also fed the intact control and
+must reject it on its first executable marker.
+
+Evidence stays in `generated-artifacts/cpc-emulator/` as
+`<model>-cassette-damaged-<case>.txt`, `.cdt` and `.pulses`, with separate
+`damage-control` and `damaged-oracle-control` transcripts. Diagnostics record
+the budget, final CPU address, cassette-call outcomes and pulse consumption;
+partial output is retained on host timeout. A quiet transcript alone cannot
+pass. These digital tests do not verify analogue tape playback or recovery
+after supplying a replacement tape.
+
 ### Programs and observed results
 
 Five execution cases also run under both the original 464 BASIC 1.0 and

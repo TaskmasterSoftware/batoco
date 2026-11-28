@@ -40,6 +40,33 @@ static bool cassette_fetch;
 static const unsigned char *wav_samples;
 static size_t wav_size, wav_pos, wav_edges;
 static uint32_t wav_rate, wav_clock;
+static bool damaged_tape;
+static const char *execution_marker = "DAMAGED PROGRAM START";
+static bool program_executed;
+typedef struct {
+    bool pending, failed, succeeded;
+    uint16_t sp, ret;
+} cassette_call_t;
+static cassette_call_t open_call, direct_call;
+
+/* Observe real firmware call/return boundaries, including carry (success).
+ * A quiet transcript alone cannot distinguish a loader wait from a crash.
+ */
+static void observe_cassette_call(cassette_call_t *call, bool entered,
+                                  uint16_t addr) {
+    if (call->pending && addr == call->ret
+            && cpc.cpu.sp == (uint16_t)(call->sp + 2)) {
+        call->pending = false;
+        if (cpc.cpu.f & Z80_CF) call->succeeded = true;
+        else call->failed = true;
+    }
+    if (entered) {
+        call->pending = true;
+        call->sp = cpc.cpu.sp;
+        call->ret = mem_rd(&cpc.mem, call->sp)
+            | ((uint16_t)mem_rd(&cpc.mem, (uint16_t)(call->sp + 1)) << 8);
+    }
+}
 
 static bool cassette_input(void) { return tape_active && tape_level; }
 
@@ -83,6 +110,10 @@ static void trace(void *unused, uint64_t pins) {
         == (Z80_M1 | Z80_MREQ | Z80_RD);
     uint16_t addr = Z80_GET_ADDR(pins);
     bool cas = instruction && (addr == 0xBC77 || addr == 0xBC83);
+    if (damaged_tape && instruction) {
+        observe_cassette_call(&open_call, cas && !cassette_fetch && addr == 0xBC77, addr);
+        observe_cassette_call(&direct_call, cas && !cassette_fetch && addr == 0xBC83, addr);
+    }
     if (cas && !cassette_fetch) {
         if (addr == 0xBC77) cassette_open = true;    /* CAS IN OPEN */
         if (addr == 0xBC83) cassette_direct = true;  /* CAS IN DIRECT */
@@ -96,7 +127,10 @@ static void trace(void *unused, uint64_t pins) {
             transcript[transcript_size++] = (char) ch;
             transcript[transcript_size] = 0;
             char *matched = strstr(transcript, expected_output);
-            if (matched && (expect_error || strstr(matched, "Ready"))) stopped = true;
+            if (damaged_tape) {
+                program_executed = matched || strstr(transcript, execution_marker);
+                if (program_executed) stopped = true;
+            } else if (matched && (expect_error || strstr(matched, "Ready"))) stopped = true;
         }
     }
     output_fetch = fetch;
@@ -200,11 +234,12 @@ static bool check_664_mapping(void) {
 int main(int argc, char **argv) {
     if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|wav|--filename AMSDOS-FILENAME]\n");
+        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME]\n");
         return 2;
     }
     bool wav = argc == 6 && !strcmp(argv[5], "wav");
-    bool cassette = wav || (argc == 6 && !strcmp(argv[5], "tape"));
+    damaged_tape = argc == 6 && !strcmp(argv[5], "damaged-tape");
+    bool cassette = wav || damaged_tape || (argc == 6 && !strcmp(argv[5], "tape"));
     bool named_disk = argc == 7 && !strcmp(argv[5], "--filename");
     if ((argc == 6 && !cassette) || (argc == 7 && !named_disk)
             || (!cassette && !strcmp(argv[1], "664"))) return 2;
@@ -251,6 +286,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     chips_range_t disk = read_file(argv[3], wav ? 64 * 1024 * 1024 : 1024 * 1024);
+    unsigned cassette_budget = 180000;
     if (wav) {
         if (!open_wav(disk)) {
             fprintf(stderr, "Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n");
@@ -260,6 +296,18 @@ int main(int argc, char **argv) {
         if (disk.size % 4) return 2;
         tape_pulses = (unsigned char *)disk.ptr;
         tape_size = disk.size;
+        if (damaged_tape) {
+            uint64_t ticks = 0;
+            for (size_t pos = 0; pos < tape_size; pos += 4) {
+                uint32_t duration = little32(tape_pulses + pos);
+                if (!duration) return 2;
+                ticks += duration;
+            }
+            /* Entire tape plus 15 seconds for ROM retries/timeouts. */
+            uint64_t budget = (ticks + 3999) / 4000 + 15000;
+            if (budget > 180000) return 2;
+            cassette_budget = (unsigned)budget;
+        }
     } else if (!cpc_insert_disc(&cpc, disk)) {
         fprintf(stderr, "Could not insert test disk\n");
         return 2;
@@ -271,7 +319,7 @@ int main(int argc, char **argv) {
         run_ms(500);
         tape_active = true;
         type(" ");
-        run_ms(180000);
+        run_ms(cassette_budget);
     } else {
         char command[32];
         snprintf(command, sizeof(command), "RUN\"%s\"\r", filename);
@@ -294,7 +342,22 @@ int main(int argc, char **argv) {
         passed = passed && cassette_open && cassette_direct
             && (wav ? wav_pos > 0 && wav_edges > 0 : tape_pos > 0);
     }
-    if (!expect_error && (strstr(transcript, "error") || strstr(transcript, "Improper"))) {
+    if (damaged_tape) {
+        bool waiting = (open_call.pending || direct_call.pending)
+            && tape_pos == tape_size && !tape_remaining
+            && (cpc.ppi.pins & I8255_PC4);
+        bool reported = open_call.failed || direct_call.failed;
+        passed = strstr(transcript, banner) && cassette_open && tape_pos > 0
+            && !program_executed && !direct_call.succeeded && !stopped
+            && (waiting || reported);
+        fprintf(stderr, "Damaged tape: status=%s budget_ms=%u PC=%04X "
+                "open_pending=%d open_failed=%d direct_pending=%d direct_failed=%d "
+                "direct_success=%d executed=%d remaining_ticks=%u\n",
+                passed ? (waiting ? "waiting" : "reported-error") : "unsafe",
+                cassette_budget, cpc.cpu.pc, open_call.pending, open_call.failed,
+                direct_call.pending, direct_call.failed, direct_call.succeeded,
+                program_executed, tape_remaining);
+    } else if (!expect_error && (strstr(transcript, "error") || strstr(transcript, "Improper"))) {
         passed = false;
     }
     if (expect_error && strstr(transcript, "BASIC 1.1 OK")) passed = false;

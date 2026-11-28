@@ -5,6 +5,7 @@ Requires Python 3, PHP and a C compiler. Network access is needed on the first
 run only; third-party sources, ROMs and outputs stay in generated-artifacts/.
 """
 import hashlib
+import binascii
 import io
 import os
 from pathlib import Path
@@ -356,8 +357,127 @@ def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inve
     print(f"PASS: CPC {model} cassette {name} {transport} ({blocks} blocks): {expected}", flush=True)
 
 
+def damaged_tape_variants(image):
+    """Mutate transport CRC bytes only, or stop the deck mid-record.
+
+    CDT containers remain parseable: truncation is of the *played pulse
+    stream*, not a malformed container rejected before reaching the ROM.
+    """
+    records = []
+    pos = 10
+    while pos < len(image):
+        start = pos
+        kind = image[pos]
+        if kind == 0x20:
+            pos += 3
+            continue
+        if kind != 0x11:
+            raise RuntimeError("Unexpected damaged-tape fixture record")
+        size = int.from_bytes(image[pos + 16:pos + 19], "little")
+        data = pos + 19
+        pos = data + size
+        records.append((start, data, pos))
+    if len(records) != 4 or pos != len(image):
+        raise RuntimeError("Damaged-tape fixture must contain two header/data pairs")
+    for index, (_, data, end) in enumerate(records):
+        record = image[data:end]
+        if (record[0] != (0x2C if index % 2 == 0 else 0x16)
+                or record[-4:] != b"\xff" * 4 or (len(record) - 5) % 258):
+            raise RuntimeError("Unexpected cassette record layout")
+        for segment in range(data + 1, end - 4, 258):
+            crc = binascii.crc_hqx(image[segment:segment + 256], 0xFFFF) ^ 0xFFFF
+            if image[segment + 256:segment + 258] != crc.to_bytes(2, "big"):
+                raise RuntimeError("Control fixture has an invalid CRC")
+
+    # Check both the initial load and failure after a complete first block.
+    for name, index in (("header-crc", 0), ("data-crc", 1), ("later-data-crc", 3)):
+        _, data, end = records[index]
+        crc_pos = end - 6  # Last segment's CRC, before the four-byte trailer.
+        broken = bytearray(image)
+        broken[crc_pos] ^= 1
+        if [i for i, (a, b) in enumerate(zip(image, broken)) if a != b] != [crc_pos]:
+            raise RuntimeError("CRC mutation changed more than its chosen CRC byte")
+        yield name, bytes(broken), cassette_pulses(broken)
+
+    for name, index in (("truncated-header", 0), ("truncated-data", 1),
+                        ("truncated-later-data", 3)):
+        start, _, end = records[index]
+        prefix = len(cassette_pulses(image[:start]))
+        pilot_count, = struct.unpack_from("<H", image, start + 11)
+        # After sync and 128 bytes, stop halfway through a bit pulse.
+        cut = prefix + (pilot_count + 2 + 128 * 16 + 7) * 4
+        complete = cassette_pulses(image)
+        if not prefix < cut < len(cassette_pulses(image[:end])):
+            raise RuntimeError("Truncation did not fall inside the chosen record")
+        pulses = bytearray(complete[:cut])
+        last, = struct.unpack_from("<I", pulses, len(pulses) - 4)
+        struct.pack_into("<I", pulses, len(pulses) - 4, max(1, last // 2))
+        yield name, image, bytes(pulses)
+
+
+def run_damaged_cassette_cases():
+    """Negative ROM checks, intentionally separate from valid loads and WAV."""
+    marker, sentinel = "DAMAGED PROGRAM START", "DAMAGED PROGRAM END"
+    source = (f'10 PRINT "{marker}"\n'
+              + "".join(f"{line} REM {'X' * 200}\n" for line in range(20, 170, 10))
+              + f'170 PRINT "{sentinel}"\n180 END\n')
+    for model in (464, 664, 6128):
+        # The exact same program must run when intact, with an executable first
+        # line in block one and the final sentinel beyond its 2048-byte boundary.
+        run_cassette(model, "damage-control", source, sentinel, blocks=2)
+        control = (WORK / f"{model}-cassette-damage-control.txt").read_text()
+        if marker not in control:
+            raise RuntimeError("Damage control did not execute its first line")
+        image = (WORK / f"{model}-cassette-damage-control.cdt").read_bytes()
+        for name, cdt, pulses in damaged_tape_variants(image):
+            case = f"{model}-cassette-damaged-{name}"
+            (WORK / f"{case}.cdt").write_bytes(cdt)
+            deck = WORK / f"{case}.pulses"
+            deck.write_bytes(pulses)
+            command = [str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
+                       str(deck), sentinel, "damaged-tape"]
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+                transcript = result.stdout + result.stderr
+            except subprocess.TimeoutExpired as error:
+                # Keep partial evidence even if the host/emulator hangs.
+                transcript = ((error.stdout or b"").decode(errors="replace")
+                              + (error.stderr or b"").decode(errors="replace"))
+                (WORK / f"{case}.txt").write_text(transcript + "\nHOST TIMEOUT\n")
+                raise RuntimeError(f"CPC {case}: host timeout; transcript retained") from error
+            (WORK / f"{case}.txt").write_text(transcript)
+            safe_status = ("Damaged tape: status=waiting" in result.stderr
+                           or "Damaged tape: status=reported-error" in result.stderr)
+            reached_later_block = ("later" not in name
+                                   or "CAS IN DIRECT=1" in result.stderr)
+            if (result.returncode or marker in result.stdout or sentinel in result.stdout
+                    or not safe_status or not reached_later_block):
+                raise RuntimeError(f"CPC {case} failed:\n{transcript}")
+            print(f"PASS: CPC {model} damaged cassette {name}: no program execution", flush=True)
+        # Prove negative mode cannot simply pass any tape lacking error text.
+        # Feeding the intact tape must be rejected on its very first PRINT.
+        case = f"{model}-cassette-damaged-oracle-control"
+        deck = WORK / f"{case}.pulses"
+        deck.write_bytes(cassette_pulses(image))
+        result = subprocess.run(
+            [str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
+             str(deck), sentinel, "damaged-tape"],
+            capture_output=True, text=True, timeout=60)
+        (WORK / f"{case}.txt").write_text(result.stdout + result.stderr)
+        if (result.returncode != 1 or marker not in result.stdout
+                or "executed=1" not in result.stderr):
+            raise RuntimeError(f"CPC {model}: damaged-tape oracle accepted intact program")
+        print(f"PASS: CPC {model} damaged-tape oracle rejects program execution", flush=True)
+
+
 def main():
     prepare()
+    if sys.argv[1:] == ["--damaged-tapes"]:
+        run_damaged_cassette_cases()
+        return
+    if sys.argv[1:]:
+        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes]")
+    run_damaged_cassette_cases()
     run_disk_filename_cases()
     run_execution_cases()
     large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
