@@ -176,13 +176,18 @@ def cassette_pulses(image):
     return b"".join(struct.pack("<I", pulse) for pulse in pulses)
 
 
-def run_cassette(model, name, source_text, expected, blocks):
+def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inverted=False):
     source = WORK / f"{model}-tape-{name}.bas"
     source.write_text(source_text)
-    output = WORK / f"{model}-cassette-{name}.cdt"
+    transport = f"wav-{wav_rate}-{'inverted' if inverted else 'normal'}" if wav_rate else "cdt"
+    case = f"{model}-cassette-{name}" + (f"-{transport}" if wav_rate else "")
+    output = WORK / f"{case}.{'wav' if wav_rate else 'cdt'}"
+    options = ["-w", "-wr", str(wav_rate)] if wav_rate else ["-cdt"]
+    if inverted:
+        options.append("-wi")
     result = subprocess.run(
         ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
-         "-cdt", "-o", str(output)], capture_output=True, text=True, timeout=20)
+         *options, "-o", str(output)], capture_output=True, text=True, timeout=20)
     if result.returncode:
         raise RuntimeError(result.stdout + result.stderr)
     raw = WORK / f"{model}-tape-{name}-raw.bas"
@@ -193,20 +198,35 @@ def run_cassette(model, name, source_text, expected, blocks):
     if ((len(payload) + 2047) // 2048 != blocks
             or (blocks > 1 and payload.rfind(expected.encode()) < (blocks - 1) * 2048)):
         raise RuntimeError(f"CPC {model} cassette {name}: unsuitable block count/sentinel")
-    pulses = WORK / f"{model}-tape-{name}.pulses"
-    pulses.write_bytes(cassette_pulses(output.read_bytes()))
+    # WAV goes straight to the deck: no CDT, reconstructed ideal pulse timings,
+    # decoded cassette records or tokenized program is supplied to the emulator.
+    image = output
+    if not wav_rate:
+        image = WORK / f"{model}-tape-{name}.pulses"
+        image.write_bytes(cassette_pulses(output.read_bytes()))
     result = subprocess.run([str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
-                             str(pulses), expected, "tape"],
+                             str(image), expected, "wav" if wav_rate else "tape"],
                             capture_output=True, text=True, timeout=60)
-    (WORK / f"{model}-cassette-{name}.txt").write_text(result.stdout + result.stderr)
+    (WORK / f"{case}.txt").write_text(result.stdout + result.stderr)
     if result.returncode:
-        raise RuntimeError(f"CPC {model} cassette {name} failed:\n{result.stdout}{result.stderr}")
-    print(f"PASS: CPC {model} cassette {name} ({blocks} blocks): {expected}", flush=True)
+        raise RuntimeError(f"CPC {case} failed:\n{result.stdout}{result.stderr}")
+    if wav_rate and f"WAV rate={wav_rate} " not in result.stderr:
+        raise RuntimeError(f"CPC {case}: WAV deck did not confirm the requested sample rate")
+    print(f"PASS: CPC {model} cassette {name} {transport} ({blocks} blocks): {expected}", flush=True)
 
 
 def main():
     prepare()
     large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
+    # Stock 464, original OS/BASIC, no AMSDOS: exercise sample quantization
+    # at the minimum supported rate, common playback rates and both polarities.
+    for rate in (8000, 22050, 44100, 48000):
+        for inverted in (False, True):
+            run_cassette(464, "wav-smoke", '10 MODE 1\n20 PRINT "WAV AUDIO OK"\n30 END\n',
+                         "WAV AUDIO OK", blocks=1, wav_rate=rate, inverted=inverted)
+            run_cassette(464, "wav-multi-block",
+                         large + '160 PRINT "WAV END OK"\n170 END\n',
+                         "WAV END OK", blocks=2, wav_rate=rate, inverted=inverted)
     for model in (464, 664, 6128):
         run_cassette(model, "smoke", '10 MODE 1\n20 PRINT "CASSETTE OK"\n30 END\n',
                      "CASSETTE OK", blocks=1)

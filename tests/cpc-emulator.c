@@ -37,6 +37,9 @@ static size_t tape_size, tape_pos;
 static uint32_t tape_remaining;
 static bool cassette_open, cassette_direct;
 static bool cassette_fetch;
+static const unsigned char *wav_samples;
+static size_t wav_size, wav_pos, wav_edges;
+static uint32_t wav_rate, wav_clock;
 
 static bool cassette_input(void) { return tape_active && tape_level; }
 
@@ -46,6 +49,22 @@ static bool cassette_input(void) { return tape_active && tape_level; }
  */
 static void tape_tick(void) {
     if (!tape_active || !(cpc.ppi.pins & I8255_PC4)) return;
+    if (wav_samples) {
+        /* One callback per 4 MHz CPU tick. Carry the fractional sample clock
+         * across samples and motor stops; never round each pulse separately.
+         * Threshold unsigned PCM at its midpoint, including quiet samples.
+         */
+        wav_clock += wav_rate;
+        if (wav_clock >= 4000000) {
+            wav_clock -= 4000000;
+            if (wav_pos + 1 < wav_size) {
+                bool level = wav_samples[++wav_pos] >= 128;
+                if (level != tape_level) wav_edges++;
+                tape_level = level;
+            }
+        }
+        return;
+    }
     if (tape_remaining && --tape_remaining) return;
     if (tape_pos >= tape_size) return;
     tape_level = !tape_level;
@@ -83,16 +102,65 @@ static void trace(void *unused, uint64_t pins) {
     output_fetch = fetch;
 }
 
-static chips_range_t read_file(const char *path) {
+static chips_range_t read_file(const char *path, long limit) {
     FILE *file = fopen(path, "rb");
     if (!file) { perror(path); exit(2); }
     if (fseek(file, 0, SEEK_END)) exit(2);
     long size = ftell(file);
-    if (size <= 0 || size > 1024 * 1024 || fseek(file, 0, SEEK_SET)) exit(2);
+    if (size <= 0 || size > limit || fseek(file, 0, SEEK_SET)) {
+        fprintf(stderr, "Empty or oversized input: %s\n", path);
+        exit(2);
+    }
     void *data = malloc((size_t) size);
     if (!data || fread(data, 1, (size_t) size, file) != (size_t) size) exit(2);
     fclose(file);
     return (chips_range_t){ .ptr = data, .size = (size_t) size };
+}
+
+static uint32_t little32(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+        | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Parse RIFF chunks, not a presumed 44-byte header. The deck consumes only
+ * actual data samples, never chunk headers or an odd-length RIFF pad byte.
+ * No cassette records, checksums or BASIC bytes are decoded here.
+ */
+static bool open_wav(chips_range_t file) {
+    const unsigned char *p = file.ptr;
+    if (file.size < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)
+            || (uint64_t)little32(p + 4) + 8 != file.size) return false;
+    bool format = false, data = false;
+    for (size_t pos = 12; pos < file.size;) {
+        if (file.size - pos < 8) return false;
+        const unsigned char *chunk = p + pos;
+        size_t size = little32(chunk + 4);
+        pos += 8;
+        if (size > file.size - pos) return false;
+        if (!memcmp(chunk, "fmt ", 4)) {
+            if (format || size < 16 || p[pos] != 1 || p[pos + 1] != 0
+                    || p[pos + 2] != 1 || p[pos + 3] != 0
+                    || p[pos + 12] != 1 || p[pos + 13] != 0
+                    || p[pos + 14] != 8 || p[pos + 15] != 0) return false;
+            wav_rate = little32(p + pos + 4);
+            if (wav_rate < 8000 || wav_rate > 192000
+                    || little32(p + pos + 8) != wav_rate) return false;
+            format = true;
+        } else if (!memcmp(chunk, "data", 4)) {
+            if (data || !size) return false;
+            wav_samples = p + pos;
+            wav_size = size;
+            data = true;
+        }
+        pos += size;
+        if (size & 1) {
+            if (pos == file.size) return false;
+            pos++;
+        }
+    }
+    if (!format || !data) return false;
+    tape_level = wav_samples[0] >= 128;
+    return true;
 }
 
 static void run_ms(unsigned ms) {
@@ -132,23 +200,26 @@ static bool check_664_mapping(void) {
 int main(int argc, char **argv) {
     if ((argc != 5 && argc != 6) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape]\n");
+        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|wav]\n");
         return 2;
     }
-    bool cassette = argc == 6 && !strcmp(argv[5], "tape");
+    bool wav = argc == 6 && !strcmp(argv[5], "wav");
+    bool cassette = wav || (argc == 6 && !strcmp(argv[5], "tape"));
     if ((argc == 6 && !cassette) || (!cassette && !strcmp(argv[1], "664"))) return 2;
+    /* WAV transport coverage deliberately targets the stock cassette 464. */
+    if (wav && strcmp(argv[1], "464")) return 2;
     bool disk_firmware = !cassette || strcmp(argv[1], "464");
     expected_output = argv[4];
     expect_error = !strcmp(expected_output, "Syntax error in 10");
     char path[1024];
     snprintf(path, sizeof(path), "%s/cpc%s_os.bin", argv[2], argv[1]);
-    chips_range_t os = read_file(path);
+    chips_range_t os = read_file(path, 16384);
     snprintf(path, sizeof(path), "%s/cpc%s_basic.bin", argv[2], argv[1]);
-    chips_range_t basic = read_file(path);
+    chips_range_t basic = read_file(path, 16384);
     chips_range_t amsdos = {0};
     if (disk_firmware) {
         snprintf(path, sizeof(path), "%s/cpc6128_amsdos.bin", argv[2]);
-        amsdos = read_file(path);
+        amsdos = read_file(path, 16384);
     }
     if (os.size != 16384 || basic.size != 16384 || (disk_firmware && amsdos.size != 16384)) return 2;
     /*
@@ -169,8 +240,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "CPC 664 64 KB/AMSDOS mapping check failed\n");
         return 2;
     }
-    chips_range_t disk = read_file(argv[3]);
-    if (cassette) {
+    chips_range_t disk = read_file(argv[3], wav ? 64 * 1024 * 1024 : 1024 * 1024);
+    if (wav) {
+        if (!open_wav(disk)) {
+            fprintf(stderr, "Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n");
+            return 2;
+        }
+    } else if (cassette) {
         if (disk.size % 4) return 2;
         tape_pulses = (unsigned char *)disk.ptr;
         tape_size = disk.size;
@@ -195,9 +271,16 @@ int main(int argc, char **argv) {
     const char *banner = !strcmp(argv[1], "464") ? "BASIC 1.0" : "BASIC 1.1";
     bool passed = stopped && strstr(transcript, banner);
     if (cassette) {
-        fprintf(stderr, "Cassette ROM calls: CAS IN OPEN=%d CAS IN DIRECT=%d; pulse bytes=%zu/%zu\n",
-                cassette_open, cassette_direct, tape_pos, tape_size);
-        passed = passed && cassette_open && cassette_direct && tape_pos > 0;
+        fprintf(stderr, "Cassette ROM calls: CAS IN OPEN=%d CAS IN DIRECT=%d; ",
+                cassette_open, cassette_direct);
+        if (wav) {
+            fprintf(stderr, "WAV rate=%u samples=%zu/%zu edges=%zu\n",
+                    wav_rate, wav_pos + 1, wav_size, wav_edges);
+        } else {
+            fprintf(stderr, "pulse bytes=%zu/%zu\n", tape_pos, tape_size);
+        }
+        passed = passed && cassette_open && cassette_direct
+            && (wav ? wav_pos > 0 && wav_edges > 0 : tape_pos > 0);
     }
     if (!expect_error && (strstr(transcript, "error") || strstr(transcript, "Improper"))) {
         passed = false;

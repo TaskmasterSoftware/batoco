@@ -109,9 +109,11 @@ WAV output are unchanged.
 
 The sample/edge tests check WAV against the native CDT waveform, including
 segment and block boundaries and the maximum program size. Original-ROM
-cassette checks currently play CDT pulses, not WAV samples. Neither proves
+cassette checks also load generated WAV samples directly on the stock CPC 464,
+using single- and two-block programs at 8000, 22050, 44100 and 48000 Hz with
+both normal and inverted audio. CDT checks remain separate. Neither proves
 analogue playback on physical hardware; no real-machine WAV verification is
-claimed.
+claimed. WAV loading through 664/6128 ROMs is not covered by this check.
 
 ### Cassette encoding
 
@@ -250,6 +252,11 @@ firmware, or CPU instructions.
   when the ROM switches off the motor through PC4. The independent CDT player
   converts the export's 3.5 MHz pulse timings to 4 MHz CPC ticks; it does not
   decode BASIC or bypass loading, CRC checks, or firmware instructions.
+  The WAV deck instead reads the exported RIFF file's unsigned 8-bit mono
+  PCM data directly. It advances samples using a fractional clock at the
+  header's sample rate, thresholds samples at 128 and supplies the resulting
+  transitions to PB7. It preserves the sample clock when the motor stops,
+  skips RIFF metadata/padding, and never derives timings from CDT.
   This verifies ROM-driven digital cassette loading, not physical analogue
   tape circuitry, cassette motor timing accuracy, or a real recorder.
 
@@ -281,10 +288,12 @@ CP/M extents. The ROM must load and execute through the final extent and
 return to `Ready`; the large image is not rebuilt by the fixture builder.
 For cassette checks it types `|TAPE` on the 664/6128, then `RUN""`,
 acknowledges the PLAY prompt, and
-plays the actual exported CDT waveform. It observes the program's success
+plays the actual exported CDT waveform (or exported WAV samples for the
+464 audio cases). It observes the program's success
 message followed by `Ready`, just as in the disk checks. It additionally
 requires execution of the original firmware's `CAS IN OPEN` (`&BC77`) and
-`CAS IN DIRECT` (`&BC83`) entries and consumption of cassette pulse data.
+`CAS IN DIRECT` (`&BC83`) entries and consumption of cassette pulse data or
+WAV samples with detected transitions.
 
 ### Programs and observed results
 
@@ -318,6 +327,8 @@ Verified in the headless emulator:
 | --- | --- |
 | Stock CPC 464 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
 | Stock CPC 464 multi-block CDT | Loaded more than 2 KB, printed `TAPE END OK` from the final block, returned to `Ready` |
+| Stock CPC 464 single-block WAV, 8000/22050/44100/48000 Hz, normal/inverted | Printed `WAV AUDIO OK`, returned to `Ready` |
+| Stock CPC 464 two-block WAV, same rates and polarities | Printed `WAV END OK` from the second block, returned to `Ready` |
 | CPC 664 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
 | CPC 664 multi-block CDT | Printed `TAPE END OK` from the second block, returned to `Ready` |
 | CPC 6128 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
@@ -351,6 +362,10 @@ The cassette transcripts are `<model>-cassette-smoke.txt` and
 `<model>-cassette-multi-block.txt` for 464, 664 and 6128, plus
 `<model>-cassette-basic11.txt` and `<model>-cassette-multi-block-basic11.txt`
 for 664 and 6128. Matching CDT images and pulse streams are retained.
+The WAV transcripts and original audio are
+`464-cassette-wav-<smoke|multi-block>-wav-<rate>-<normal|inverted>.txt`
+and `.wav`. Each WAV transcript records the parsed sample rate, samples
+consumed and detected edge count in addition to the ROM-call observations.
 Each source is converted separately using its matching CPC profile.
 Single-block fixtures must fit 2 KB; two-block fixtures use 15 numbered
 200-character `REM` lines with the executable sentinel beyond the first
