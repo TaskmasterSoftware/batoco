@@ -15,5 +15,14 @@ output deliberately omits. The original BASIC ROMs still execute the programs;
 the check must not overstate which hardware or transport paths were verified.
 
 **How to apply:** Preserve these distinctions in future test extensions and
-user-facing compatibility claims. Use a stock 464 emulator/tape implementation
-for any separate cassette or hardware-accuracy claim.
+user-facing compatibility claims. Stock 464 cassette verification may connect
+the missing external cassette signal in the pinned core, but must leave ROM
+loaders and CPU execution intact and distinguish digital pulse tests from
+physical analogue tape or motor accuracy.
+
+Firmware cassette messages can use internal OS text routines rather than the
+public text-output jumpblock observed by the runner; absence from that trace
+does not show that a PLAY prompt or loading message was absent.
+
+**Why:** A real ROM cassette load succeeded even though the jumpblock trace
+showed only BASIC's banner, program output and final prompt.

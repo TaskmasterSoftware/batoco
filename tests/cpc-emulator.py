@@ -51,8 +51,18 @@ def prepare():
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"ROM checksum mismatch: {path}")
     compiler = os.environ.get("CC", "cc")
+    # The pinned core leaves cassette input unconnected. Connect only PPI PB7
+    # to our motor-gated pulse deck; no ROM, CPU or firmware routine is patched.
+    core = (source / "systems/cpc.h").read_text()
+    anchor = '            ppi_pins |= I8255_PB4;  // PAL (50Hz)'
+    if core.count(anchor) != 1:
+        raise RuntimeError("Cannot locate cassette input connection in pinned core")
+    patched = WORK / "tape-core/systems"
+    patched.mkdir(parents=True, exist_ok=True)
+    (patched / "cpc.h").write_text(core.replace(
+        anchor, anchor + '\n            if (cassette_input()) ppi_pins |= I8255_PB7;'))
     subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
-                    f"-I{source}", str(ROOT / "tests/cpc-emulator.c"),
+                    f"-I{WORK / 'tape-core'}", f"-I{source}", str(ROOT / "tests/cpc-emulator.c"),
                     "-lm", "-o", str(WORK / "cpc-emulator")], check=True, timeout=120)
 
 
@@ -104,8 +114,66 @@ def run_case(model, name, file, expected, image=None):
     print(f"PASS: CPC {model} {name}: {expected}", flush=True)
 
 
+def cassette_pulses(image):
+    """Independent CDT player: timing -> edges, never decode BASIC or CRCs."""
+    if image[:10] != b"ZXTape!\x1a\x01\x14":
+        raise RuntimeError("Unexpected CDT signature/version")
+    pulses = []
+    pos = 10
+    while pos < len(image):
+        kind = image[pos]
+        pos += 1
+        if kind == 0x20:
+            pause, = struct.unpack_from("<H", image, pos)
+            pos += 2
+        elif kind == 0x11:
+            pilot, sync1, sync2, zero, one, count, bits, pause = struct.unpack_from("<6HBH", image, pos)
+            size = int.from_bytes(image[pos + 15:pos + 18], "little")
+            pos += 18
+            data = image[pos:pos + size]
+            if len(data) != size or bits != 8:
+                raise RuntimeError("Truncated or non-byte-aligned CDT record")
+            pos += size
+            # CDT durations are Spectrum 3.5 MHz ticks; CPC runs at 4 MHz.
+            ticks = lambda value: (value * 8 + 3) // 7
+            pulses.extend([ticks(pilot)] * count)
+            pulses.extend([ticks(sync1), ticks(sync2)])
+            for byte in data:
+                for bit in range(7, -1, -1):
+                    pulses.extend([ticks(one if byte & (1 << bit) else zero)] * 2)
+        else:
+            raise RuntimeError(f"Unsupported CDT block {kind:02x}")
+        if pause:
+            # Two edges preserve phase and leave a quiet gap before the pilot.
+            pulses.extend([4000, max(1, pause - 1) * 4000])
+    return b"".join(struct.pack("<I", pulse) for pulse in pulses)
+
+
+def run_cassette(name, source_text, expected):
+    source = WORK / f"tape-{name}.bas"
+    source.write_text(source_text)
+    output = WORK / "cassette.cdt"
+    result = subprocess.run(
+        ["php", str(ROOT / "batoco.php"), str(source), "-m", "CPC464",
+         "-cdt", "-o", str(output)], capture_output=True, text=True, timeout=20)
+    if result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    pulses = WORK / f"tape-{name}.pulses"
+    pulses.write_bytes(cassette_pulses(output.read_bytes()))
+    result = subprocess.run([str(WORK / "cpc-emulator"), "464", str(WORK / "roms"),
+                             str(pulses), expected, "tape"],
+                            capture_output=True, text=True, timeout=60)
+    (WORK / f"464-cassette-{name}.txt").write_text(result.stdout + result.stderr)
+    if result.returncode:
+        raise RuntimeError(f"Stock 464 cassette {name} failed:\n{result.stdout}{result.stderr}")
+    print(f"PASS: stock CPC 464 cassette {name}: {expected}", flush=True)
+
+
 def main():
     prepare()
+    run_cassette("smoke", '10 MODE 1\n20 PRINT "CASSETTE OK"\n30 END\n', "CASSETTE OK")
+    large = "".join(f"{line} REM {'X' * 200}\n" for line in range(10, 160, 10))
+    run_cassette("multi-block", large + '160 PRINT "TAPE END OK"\n170 END\n', "TAPE END OK")
     source = WORK / "smoke.bas"
     source.write_text('10 MODE 1\n20 PRINT "CPC EMULATOR OK"\n30 END\n')
     for model in (464, 6128):

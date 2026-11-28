@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
+static bool cassette_input(void);
 #define CHIPS_IMPL
 #include "chips/chips_common.h"
 #include "chips/z80.h"
@@ -28,10 +30,34 @@ static char transcript[32768];
 static size_t transcript_size;
 static const char *expected_output;
 static bool expect_error;
+static bool tape_active;
+static bool tape_level;
+static unsigned char *tape_pulses;
+static size_t tape_size, tape_pos;
+static uint32_t tape_remaining;
+
+static bool cassette_input(void) { return tape_active && tape_level; }
+
+/* A pulse deck attached to PB7, stopped whenever the ROM turns off PC4.
+ * Only the external cassette signal is provided; the original ROM measures
+ * edges, checks CRCs and loads the complete program itself.
+ */
+static void tape_tick(void) {
+    if (!tape_active || !(cpc.ppi.pins & I8255_PC4)) return;
+    if (tape_remaining && --tape_remaining) return;
+    if (tape_pos >= tape_size) return;
+    tape_level = !tape_level;
+    tape_remaining = (uint32_t)tape_pulses[tape_pos]
+        | ((uint32_t)tape_pulses[tape_pos + 1] << 8)
+        | ((uint32_t)tape_pulses[tape_pos + 2] << 16)
+        | ((uint32_t)tape_pulses[tape_pos + 3] << 24);
+    tape_pos += 4;
+}
 
 /* Observe the firmware TXT OUTPUT entry; do not alter CPU execution. */
 static void trace(void *unused, uint64_t pins) {
     (void) unused;
+    tape_tick();
     bool fetch = (pins & (Z80_M1 | Z80_MREQ | Z80_RD))
         == (Z80_M1 | Z80_MREQ | Z80_RD) && Z80_GET_ADDR(pins) == 0xBB5A;
     if (fetch && !output_fetch && transcript_size + 1 < sizeof(transcript)) {
@@ -72,10 +98,12 @@ static void type(const char *text) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 || (strcmp(argv[1], "464") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|6128 ROM-DIRECTORY DISK EXPECTED-OUTPUT\n");
+    if ((argc != 5 && argc != 6) || (strcmp(argv[1], "464") && strcmp(argv[1], "6128"))) {
+        fprintf(stderr, "Usage: cpc-emulator 464|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape]\n");
         return 2;
     }
+    bool cassette = argc == 6 && !strcmp(argv[5], "tape");
+    if (argc == 6 && (!cassette || strcmp(argv[1], "464"))) return 2;
     expected_output = argv[4];
     expect_error = !strcmp(expected_output, "Syntax error in 10");
     char path[1024];
@@ -83,28 +111,44 @@ int main(int argc, char **argv) {
     chips_range_t os = read_file(path);
     snprintf(path, sizeof(path), "%s/cpc%s_basic.bin", argv[2], argv[1]);
     chips_range_t basic = read_file(path);
-    snprintf(path, sizeof(path), "%s/cpc6128_amsdos.bin", argv[2]);
-    chips_range_t amsdos = read_file(path);
-    if (os.size != 16384 || basic.size != 16384 || amsdos.size != 16384) return 2;
+    chips_range_t amsdos = {0};
+    if (!cassette) {
+        snprintf(path, sizeof(path), "%s/cpc6128_amsdos.bin", argv[2]);
+        amsdos = read_file(path);
+    }
+    if (os.size != 16384 || basic.size != 16384 || (!cassette && amsdos.size != 16384)) return 2;
     /*
      * The 6128 hardware core provides the FDC and expansion-ROM selection.
      * With the original 464 OS/BASIC this is a 464 + disk expansion check:
      * BASIC 1.0 runs unchanged, not the 6128 BASIC ROM.
      */
     cpc_desc_t desc = {
-        .type = CPC_TYPE_6128,
+        .type = cassette ? CPC_TYPE_464 : CPC_TYPE_6128,
         .debug = { .callback = { .func = trace }, .stopped = &stopped },
+        .roms.cpc464 = { .os = os, .basic = basic },
         .roms.cpc6128 = { .os = os, .basic = basic, .amsdos = amsdos }
     };
     cpc_init(&cpc, &desc);
     chips_range_t disk = read_file(argv[3]);
-    if (!cpc_insert_disc(&cpc, disk)) {
+    if (cassette) {
+        if (disk.size % 4) return 2;
+        tape_pulses = (unsigned char *)disk.ptr;
+        tape_size = disk.size;
+    } else if (!cpc_insert_disc(&cpc, disk)) {
         fprintf(stderr, "Could not insert test disk\n");
         return 2;
     }
     run_ms(3000);
-    type("RUN\"TEST.BAS\"\r");
-    run_ms(6000);
+    if (cassette) {
+        type("RUN\"\"\r");
+        run_ms(500);
+        tape_active = true;
+        type(" ");
+        run_ms(180000);
+    } else {
+        type("RUN\"TEST.BAS\"\r");
+        run_ms(6000);
+    }
     printf("%s\n", transcript);
     const char *banner = !strcmp(argv[1], "464") ? "BASIC 1.0" : "BASIC 1.1";
     bool passed = stopped && strstr(transcript, banner);

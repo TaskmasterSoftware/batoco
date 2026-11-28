@@ -397,6 +397,8 @@ try {
     $namedDisk = file_get_contents($work.DIRECTORY_SEPARATOR.'my long name!.dsk');
     $check(substr($namedDisk, 513, 11) === 'MY_LONG_BAS', 'CPC DSK normalizes and truncates its internal BAS name to eight characters');
 
+    require __DIR__.'/cpc-cassette.php';
+
     $cpcNumericInput = $writeFixture('cpc-numbers.bas', "10 PRINT 1,255,256,1.5\n20 GOTO 10\n");
     $result = $run(array($cpcNumericInput, '-m', 'CPC464', '-r', '-o', 'cpc-raw.bas'), $work);
     $check($result['status'] === 0, 'CPC raw tokenized output succeeds');
@@ -682,6 +684,16 @@ try {
     $check(strlen($webDisk) === 194816 && substr($webDisk, 513, 11) === 'WEB-DISKBAS', 'web mode writes a CPC disk with its internal BASIC filename');
     $response = $httpGet('input=sample.bas&m=CPC6128&dsk=on&r=on&o=bad-web.dsk');
     $check($response['status'] === 400 && !file_exists($work.DIRECTORY_SEPARATOR.'bad-web.dsk'), 'web mode rejects DSK/raw combinations without output');
+    $response = $httpGet('input=sample.bas&m=CPC464&cdt=on&o=web-tape.bas');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-tape.cdt') !== false,
+        'web mode accepts and reports CPC cassette output');
+    $check(substr(file_get_contents($work.'/web-tape.cdt'), 0, 10) === "ZXTape!\x1A\x01\x14", 'web mode writes a CDT image');
+    foreach (array('r=on', 'dsk=on', 'd=on', 'z=on', 'w=on', '3=on', 'dn=LABEL') as $conflict) {
+        $response = $httpGet('input=sample.bas&m=CPC464&cdt=on&'.$conflict.'&o=bad-tape.cdt');
+        $check($response['status'] === 400 && !file_exists($work.'/bad-tape.cdt'), 'web mode rejects CDT conflict '.$conflict);
+    }
+    $response = $httpGet('input=sample.bas&m=C64&cdt=on&o=bad-tape.cdt');
+    $check($response['status'] === 400 && !file_exists($work.'/bad-tape.cdt'), 'web mode rejects non-CPC cassette output');
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

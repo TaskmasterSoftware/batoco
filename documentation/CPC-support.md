@@ -9,7 +9,79 @@ tokenized program is preceded by a 128-byte AMSDOS header with the BASIC file
 type, output filename, program length, standard BASIC load address (`&0170`),
 and header checksum. The resulting file can be added to a CPC disk image.
 `-r` writes only the headerless tokenized program data; that form is not a
-complete AMSDOS disk file. Cassette/CDT images are not created.
+complete AMSDOS disk file. Use `-cdt` for native cassette output instead.
+
+## Stock CPC 464 cassette output
+
+```sh
+php batoco.php input.bas -m CPC464 -cdt -o demo.cdt
+```
+
+This writes **one** CDT cassette image, with no separate BAS or DSK file.
+It loads using the cassette routines in the original OS/BASIC ROMs; a stock
+cassette-only 464 needs neither AMSDOS nor a disk expansion. Existing BAS,
+raw (`-r`) and DSK output remain unchanged. All three CPC profiles support
+`-cdt`; the selected profile still controls the BASIC dialect.
+
+Insert the CDT into an emulator's cassette deck, rewind, then enter:
+
+```basic
+RUN""
+```
+
+Start playback and press a key at `Press PLAY then any key:`. Alternatively,
+`LOAD""` loads without running; type `RUN` afterward. To request this example
+by name use `RUN"DEMO"`. On a CPC 664/6128 or disk-expanded 464 enter `|TAPE`
+first so the ROM uses cassette rather than disk. A real machine needs the
+image played through a compatible cassette/audio device; BATOCO does not
+produce CPC WAV audio.
+
+The output extension is replaced with `.cdt`, defaulting to `out.cdt`.
+The internal cassette filename is the output basename uppercased, with
+characters other than `A`–`Z`, `0`–`9`, `_` and `-` replaced by `_`, truncated
+to 16 characters and null-padded. There is no `.BAS` suffix in the cassette
+name. This differs from AMSDOS's eight-character basename plus extension.
+`-n` does not override CPC names. Merely naming an output `.cdt` does not
+enable this mode.
+
+For web conversion, use `input=input.bas&m=CPC464&cdt=on&o=demo.cdt`.
+`-cdt` is CPC-only and cannot be combined with `-r`, `-dsk`, `-d`, `-w`,
+`-z`, `-3`, or C64 disk names (`-dn`). The existing CPC restrictions on
+REM parsing (`-f`), Commodore case swapping (`-cs`) and variable directives
+also apply. Incompatible combinations fail before writing output.
+
+### Cassette encoding
+
+CDT uses the TZX container signature `ZXTape!` followed by `1A`, version 1.20,
+an initial two-second pause (block `20`), and turbo-speed data records (block
+`11`). Durations are expressed in **3.5 MHz TZX ticks**, not CPC CPU cycles.
+The approximately 1000-baud waveform uses 4096 pilot pulses of 2333 ticks,
+two 1166-tick sync pulses, and two pulses per data bit: 1166 ticks for zero,
+2333 for one. Bytes are most-significant-bit first, with eight valid bits in
+the last byte. Pauses are 1000 ms after headers and 2500 ms after data.
+
+The raw tokenized BASIC program, **without an AMSDOS header**, is split into
+blocks of at most 2048 bytes. Each block has:
+
+- A header record starting with sync byte `2C`, followed by the 64-byte
+  firmware cassette header padded to 256 bytes, its CRC, and four `FF`
+  trailer bytes.
+- A data record starting with sync byte `16`, followed by 256-byte segments.
+  The final segment is zero-padded; each segment has its own CRC. Four `FF`
+  trailer bytes supply the required final 32 one bits.
+
+Each CRC uses polynomial `1021`, seed `FFFF`, and a final complement. The
+two CRC bytes are stored high byte first and cover all 256 bytes including
+padding, but not the sync byte, other segments or trailer.
+
+Header bytes 0–15 hold the filename, byte 16 the one-based block number,
+byte 17 the last-block flag (`FF` only on the final block), and byte 18 the
+unprotected BASIC file type (`00`). Little-endian words at 19–20 and 21–22
+give the actual block length and load address (`0170` plus program offset).
+Byte 23 is the first-block flag (`FF` only on block one); 24–25 give the
+complete program length, and 26–27 the unused execution address (zero).
+Remaining header bytes are zero. No empty extra block is emitted for exact
+2048-byte multiples. The existing 48 KB tokenized program limit applies.
 
 ## Ready-to-mount disk output
 
@@ -71,7 +143,7 @@ The second command requires PHP, Python 3.12 or newer, and a C11 compiler
 CPC ROMs; subsequent runs use the local cache. Downloads have time limits,
 compilation is limited to 120 seconds, and each emulator invocation is limited
 to 60 seconds. All downloaded files, compiled binaries, temporary disk images,
-generated BASIC files, and captured output are kept out of Git in
+generated BASIC files, cassette images, pulse streams, and captured output are kept out of Git in
 `generated-artifacts/cpc-emulator/`. A failing check exits nonzero.
 
 ### Emulator and models
@@ -79,7 +151,7 @@ generated BASIC files, and captured output are kept out of Git in
 The check uses the Z80/hardware emulator
 [floooh/chips](https://github.com/floooh/chips) at commit
 `7ef8776f637a6424ac615da64de6b968b06de791`, with the unmodified original
-OS, BASIC and AMSDOS ROM images from
+OS, BASIC and (for disk checks only) AMSDOS ROM images from
 [chips-test](https://github.com/floooh/chips-test/tree/66e33887371ef7b2e4daa21e8e0902f676d0b72a/examples/roms).
 The runner checks each ROM's SHA-256 before use. It observes characters sent
 to firmware `TXT OUTPUT`; it does not replace BASIC, the disk-loading
@@ -91,11 +163,23 @@ firmware, or CPU instructions.
   expansion-ROM selection, which its bare 464 core does not provide. This is
   a 464-ROM/disk-expansion compatibility check, not a cycle-accurate validation
   of a stock cassette-only 464 or a physical DDI-1.
+- **Stock CPC 464 cassette:** the actual 464 hardware core with only original
+  464 OS and BASIC 1.0 ROMs. No AMSDOS ROM is supplied and no disk is inserted.
+  The pinned core leaves cassette input unconnected, so the runner generates
+  a test-only copy connecting PPI input PB7 to a pulse deck. The deck pauses
+  when the ROM switches off the motor through PC4. The independent CDT player
+  converts the export's 3.5 MHz pulse timings to 4 MHz CPC ticks; it does not
+  decode BASIC or bypass loading, CRC checks, or firmware instructions.
+  This verifies ROM-driven digital cassette loading, not physical analogue
+  tape circuitry, cassette motor timing accuracy, or a real recorder.
 
 The runner mounts the converter's actual `-dsk` output for both models,
 types `RUN"TEST.BAS"`, and lets the emulated Z80 and original ROMs load and
 execute it. The separate AMSDOS and headerless-import checks retain an
 independent, small single-file DATA-format DSK fixture builder.
+For cassette checks it types `RUN""`, acknowledges the PLAY prompt, and
+plays the actual exported CDT waveform. It observes the program's success
+message followed by `Ready`, just as in the disk checks.
 
 ### Programs and observed results
 
@@ -127,6 +211,8 @@ Verified in the headless emulator:
 
 | Check | Result |
 | --- | --- |
+| Stock CPC 464 single-block CDT | Printed `CASSETTE OK`, returned to `Ready` |
+| Stock CPC 464 multi-block CDT | Loaded more than 2 KB, printed `TAPE END OK` from the final block, returned to `Ready` |
 | CPC 464 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 6128 exported DSK | Printed `CPC EMULATOR OK`, returned to `Ready` |
 | CPC 464 headered file | Printed `CPC EMULATOR OK`, returned to `Ready` |
@@ -145,6 +231,9 @@ Individual transcripts are saved as `464-amsdos.txt`,
 `464-headerless-import.txt`, `6128-amsdos.txt`, `6128-headerless-import.txt`,
 `6128-basic11.txt`, `464-basic11-rejected.txt`, `464-exported-dsk.txt`, and
 `6128-exported-dsk.txt` in the generated directory.
+The cassette transcripts are `464-cassette-smoke.txt` and
+`464-cassette-multi-block.txt`. Cassette runs allow up to 180 emulated seconds
+and retain the 60-second wall-clock timeout per invocation.
 
 To inspect the same fixtures in a graphical emulator with AMSDOS support,
 select the corresponding ROM/model (enable a disk expansion for a 464),
@@ -154,12 +243,17 @@ insert one of the generated `.dsk` files in drive A, and enter:
 RUN"TEST.BAS"
 ```
 
-Expect the same messages as in the table. Cassette transport, CPC 664 hardware,
-large programs, and the full BASIC command set are outside this smoke test.
+Expect the same messages as in the table. CPC 664 hardware, cassette loading
+on the 664/6128, physical cassette playback, near-limit programs in ROM, and
+the full BASIC command set are outside this smoke test. Converter-only tests
+independently inspect CDT structure, names, every segment CRC, flags, load
+addresses, exact raw payload recovery, and 256/257/2048/2049/4096/49152-byte
+boundaries for all relevant record shapes.
 
 ## References
 
 - [CPCWiki: Locomotive BASIC technical information and token table](https://oldwiki.cpcwiki.eu/index.php/Technical_information_about_Locomotive_BASIC)
 - [CPCWiki: AMSDOS header fields](https://www.cpcwiki.eu/index.php/AMSDOS_Header)
+- [Original firmware manual: cassette records, CRCs and headers](https://github.com/Bread80/Soft968-Amstrad-Firmware-Manual/blob/main/md/8-The-Cassette-Manager.md)
 - [CPC BASIC file format notes](https://cpcsdk.github.io/rust.cpclib/locomotive/format)
 - [CPC program-file example and line-record walkthrough](https://github.com/issalig/cpc/blob/main/doc/cpcz80adventures.md#basic-internals)

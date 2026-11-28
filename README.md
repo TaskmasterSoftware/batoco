@@ -49,6 +49,9 @@ php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
 
 # Create a ready-to-mount CPC disk containing DEMO.BAS
 php batoco.php input.bas -m CPC6128 -dsk -o demo.dsk
+
+# Create a cassette image for a stock CPC 464 (no AMSDOS required)
+php batoco.php input.bas -m CPC464 -cdt -o demo.cdt
 ```
 
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
@@ -58,6 +61,8 @@ UEF image; otherwise the output name is used.
 CPC output creates one tokenized `.bas` file with an AMSDOS header. Use `-r`
 for the headerless tokenized program data, or `-dsk` for a ready-to-mount
 disk image instead. Mount `demo.dsk` in drive A and enter `RUN"DEMO.BAS"`.
+Use `-cdt` for a native cassette image: mount `demo.cdt`, type `RUN""`,
+start tape playback and press a key when prompted.
 
 ## Commodore profiles
 
@@ -117,8 +122,9 @@ They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
 output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
 programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
-options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers, and
-raw tokenized output; and web mode input/output filename restrictions.
+options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers,
+raw tokenized output, DSK layout, cassette headers, segment CRCs and block
+boundaries; and web mode input/output filename restrictions.
 
 An optional original-ROM CPC integration check loads and runs generated files:
 
@@ -168,7 +174,17 @@ characters replaced by `_`, truncated to eight characters, plus `.BAS`;
 `-n` does not change CPC filenames. The output extension is changed to `.dsk`
 (default `out.dsk`). Do not combine `-dsk` with `-r`, `-d`, `-w`, `-z`, `-3`
 or C64 disk labels (`-dn`). The CPC 464 needs a disk expansion with AMSDOS;
-stock cassette-only machines need a cassette format, which is not generated.
+stock cassette-only machines can use `-cdt` instead.
+
+`-cdt` (`cdt=on` in web mode) creates just one native `.cdt` cassette image,
+defaulting to `out.cdt`. It works with all three CPC profiles and does not need
+AMSDOS. The cassette name uses the output basename, uppercased, replacing
+characters other than letters, digits, `_` and `-` with `_`, truncated to 16
+characters without an extension; `-n` does not change it. Mount the image,
+rewind, enter `RUN""`, start playback, and press a key at the PLAY prompt.
+On disk-equipped models, enter `|TAPE` first. Do not combine `-cdt` with `-r`,
+`-dsk`, `-d`, `-w`, `-z`, `-3`, or `-dn`. A `.cdt` extension alone does not
+select cassette output. This is an emulator tape image, not a WAV audio file.
 BASIC 1.1-only commands and functions are rejected for the
 CPC 464 profile. See [detailed CPC format and token notes](documentation/CPC-support.md).
 

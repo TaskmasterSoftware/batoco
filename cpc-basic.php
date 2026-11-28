@@ -493,12 +493,64 @@ function cpcBuildDsk($file, $filename)
     return $image;
 }
 
+// Firmware cassette CRC: CCITT polynomial, seed FFFF, complemented,
+// most-significant byte first. Sync and trailer bytes are not included.
+function cpcCassetteCrc($segment)
+{
+    $crc = 0xFFFF;
+    for($i = 0; $i < strlen($segment); $i++)
+    {
+        $crc ^= ord($segment[$i]) << 8;
+        for($bit = 0; $bit < 8; $bit++)
+            $crc = (($crc << 1) ^ (($crc & 0x8000) ? 0x1021 : 0)) & 0xFFFF;
+    }
+    return pack("n", $crc ^ 0xFFFF);
+}
+
+function cpcCassetteRecord($data, $sync, $pause)
+{
+    $record = chr($sync);
+    foreach(str_split($data, 256) as $segment)
+    {
+        $segment = str_pad($segment, 256, "\0");
+        $record .= $segment.cpcCassetteCrc($segment);
+    }
+    $record .= str_repeat("\xFF", 4); // Firmware's 32-one-bit trailer.
+    // TZX/CDT turbo block, timings in 3.5 MHz ticks, approximately 1000 baud.
+    // 2048 pilot one-bits (4096 pulses), then one zero-bit and sync byte.
+    return "\x11".pack("v6Cv", 2333, 1166, 1166, 1166, 2333, 4096, 8, $pause)
+        .substr(pack("V", strlen($record)), 0, 3).$record;
+}
+
+function cpcBuildCdt($program, $filename)
+{
+    // Cassette names are 16 bytes, not AMSDOS 8.3 names. Keep a predictable,
+    // typeable ASCII basename; the BASIC file type is carried separately.
+    $name = strtoupper(pathinfo($filename, PATHINFO_FILENAME));
+    $name = preg_replace('/[^A-Z0-9_-]/', '_', $name);
+    $name = str_pad(substr($name, 0, 16), 16, "\0");
+    $length = strlen($program);
+    $image = "ZXTape!\x1A\x01\x14"."\x20".pack("v", 2000);
+    for($offset = 0, $block = 1; $offset < $length; $offset += 2048, $block++)
+    {
+        $data = substr($program, $offset, 2048);
+        $last = $offset + strlen($data) === $length;
+        $header = $name.chr($block).($last ? "\xFF" : "\0")."\0";
+        $header .= pack("vvCvv", strlen($data), 0x0170 + $offset,
+            $block === 1 ? 0xFF : 0, $length, 0);
+        $header = str_pad($header, 64, "\0");
+        $image .= cpcCassetteRecord($header, 0x2C, 1000);
+        $image .= cpcCassetteRecord($data, 0x16, 2500);
+    }
+    return $image;
+}
+
 function writeCpcOutputs($basicLines, &$parseOptions)
 {
     if(count($parseOptions->varSpecs) > 0)
         Error("#!basic-vars:, #!basic-dim: and #!basic-array: are not supported for CPC BASIC output.");
     if($parseOptions->outputPlus3DOSFileMode || $parseOptions->outputTZX || $parseOptions->outputWav || $parseOptions->outputD64)
-        Error("CPC BASIC output supports an AMSDOS .BAS file, or a headerless tokenized program with -r.");
+        Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk) or cassette CDT (-cdt) output.");
     if($parseOptions->parseREM)
         Error("The -f option is not available for CPC BASIC output; REM text is preserved literally.");
     if($parseOptions->commodoreSwapCase)
@@ -518,6 +570,11 @@ function writeCpcOutputs($basicLines, &$parseOptions)
     {
         $output = cpcBuildDsk($output, $filename);
         $filename = changeExtension($filename, "dsk");
+    }
+    elseif($parseOptions->outputCdt)
+    {
+        $output = cpcBuildCdt($program, $filename);
+        $filename = changeExtension($filename, "cdt");
     }
     if(file_put_contents($filename, $output) === false)
         Error("Unable to write ".$filename);
