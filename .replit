@@ -16,6 +16,10 @@ args = "test"
 task = "workflow.run"
 args = "cpc-emulator"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "c64-emulator"
+
 [[workflows.workflow]]
 name = "test"
 author = "agent"
@@ -41,3 +45,14 @@ isValidation = true
 [nix]
 channel = "stable-25_05"
 packages = ["vice"]
+
+[[workflows.workflow]]
+name = "c64-emulator"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "python3 tests/c64-emulator.py"
+
+[workflows.workflow.metadata]
+isValidation = true

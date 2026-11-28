@@ -140,6 +140,18 @@ It requires a C compiler and downloads pinned emulator sources and ROMs on its
 first run. See [CPC emulator checks](documentation/CPC-support.md#repeatable-emulator-check)
 for requirements, model/import limitations, and expected results.
 
+The C64 D64 integration check opens a generated disk in VICE, loads the named
+program through the C64's disk-loading path, runs it, and checks the screen:
+
+```sh
+python3 tests/c64-emulator.py
+```
+
+It requires VICE `x64sc` with the C64 and 1541 system ROMs available to VICE.
+The Replit VICE package provides these; other systems may need a local VICE ROM
+setup. ROMs are not copied into the repository. Generated disks and emulator
+logs stay in the ignored `generated-artifacts/` directory.
+
 ## BBC profiles
 
 | Machine option | BASIC ROM | UEF target | Default tape load/exec address |
