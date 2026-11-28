@@ -170,8 +170,8 @@ must fit the BBC BASIC 255-byte tokenized-line limit. Source text is 7-bit
 ASCII; use full BBC keywords or their dot abbreviations.
 See [detailed BBC output and format notes](documentation/BBC-support.md).
 
-Other 1980s microcomputer targets remain out of scope for this stage. The
-agreed next-platform order is MSX, Atari 8-bit, Acorn, then Apple.
+Other 1980s microcomputer targets remain on the roadmap in this order: MSX,
+Atari 8-bit, Acorn, Apple, then Oric-1 and Atmos.
 
 ## Amstrad CPC profiles
 

@@ -106,8 +106,8 @@ Both `NAMETEST01` and the truncated `BBCNAMESLO` name loaded and ran the sample
 program on BBC Micro Model B and BBC Master 128 in jsbeeb, and on Acorn Electron
 in Electroniq. Each run printed `BBC UEF OK` and returned to the BASIC prompt.
 
-Later planned platform families are Amstrad CPC, MSX, Atari 8-bit, Acorn, and
-Apple, in that order.
+The planned platform sequence after BBC support is Amstrad CPC, MSX, Atari
+8-bit, Acorn, Apple, then Oric-1 and Atmos.
 
 ## References
 
