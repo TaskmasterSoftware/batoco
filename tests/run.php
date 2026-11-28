@@ -104,6 +104,85 @@ try {
         $check(substr($prg, -2) === "\x00\x00", 'C64 PRG has its end-of-program marker');
     }
 
+    $commodoreLoads = array(
+        'VIC-20' => array('VIC-20', 0x1001),
+        'PET BASIC 2' => array('PET', 0x0401),
+        'PET/CBM BASIC 4' => array('CBM', 0x0401),
+        'Plus/4' => array('PLUS4', 0x1001),
+        'Commodore 128' => array('C128', 0x1C01)
+    );
+    foreach ($commodoreLoads as $label => $profile) {
+        list($machine, $address) = $profile;
+        $output = strtolower(str_replace(array('/', ' '), '-', $label)) . '.prg';
+        $result = $run(array($input, '-m', $machine, '-o', $output), $work);
+        $check($result['status'] === 0, $label . ' PRG conversion succeeds');
+        $modelPrgPath = $work . DIRECTORY_SEPARATOR . $output;
+        $modelPrg = is_file($modelPrgPath) ? file_get_contents($modelPrgPath) : '';
+        $check($modelPrg !== '', $label . ' PRG was created');
+        if ($modelPrg !== '') {
+            $check(substr($modelPrg, 0, 2) === pack('v', $address), $label . ' PRG has the correct default load address');
+            $check(substr($modelPrg, 2, 4) === pack('v2', $address + 11, 10), $label . ' first BASIC line has a correct link pointer');
+            $check(strpos($modelPrg, "\x99\x20\x22HI\x22\x00") !== false, $label . ' uses the common BASIC PRINT token');
+            $check(substr($modelPrg, -2) === "\x00\x00", $label . ' PRG has its end-of-program marker');
+        }
+    }
+
+    $result = $run(array($input, '-m', 'PET/CBM', '-o', 'ambiguous-pet.prg'), $work);
+    $check($result['status'] === 2, 'ambiguous PET/CBM selection is rejected');
+    $check(strpos($result['output'], 'Choose -m PET for BASIC 2.0 or -m CBM for BASIC 4.0') !== false, 'ambiguous PET/CBM selection explains the dialect choices');
+
+    $sharedInput = $writeFixture(
+        'commodore-shared.bas',
+        "10 rem This is a REM test file\n20 print \"Hello World\"\n30 goto 20\n"
+    );
+    foreach ($commodoreLoads as $label => $profile) {
+        $machine = $profile[0];
+        $output = strtolower(str_replace(array('/', ' '), '-', $label)) . '-shared.prg';
+        $result = $run(array($sharedInput, '-m', $machine, '-o', $output), $work);
+        $check($result['status'] === 0, $label . ' accepts the shared lowercase BASIC sample');
+        $modelPrgPath = $work . DIRECTORY_SEPARATOR . $output;
+        $modelPrg = is_file($modelPrgPath) ? file_get_contents($modelPrgPath) : '';
+        $check(
+            strpos($modelPrg, "\x8F") !== false
+                && strpos($modelPrg, "\x99\x20\x22") !== false
+                && strpos($modelPrg, "\x89\x20\x32\x30") !== false,
+            $label . ' tokenizes REM, PRINT, and GOTO from the shared sample'
+        );
+    }
+
+    $lowercaseInput = $writeFixture('commodore-lowercase.bas', "10 print \"hello world\"\n");
+    $result = $run(array($lowercaseInput, '-m', 'VIC20', '-cs', '-o', 'vic20-lowercase.prg'), $work);
+    $check($result['status'] === 0, 'VIC-20 accepts petcat-style lowercase text');
+    $lowercasePrg = is_file($work . DIRECTORY_SEPARATOR . 'vic20-lowercase.prg')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'vic20-lowercase.prg')
+        : '';
+    $check(strpos($lowercasePrg, "\x99\x20\x22HELLO WORLD\x22") !== false, 'VIC-20 -cs maps lowercase text to unshifted letters');
+
+    $cbmInput = $writeFixture('cbm-basic4.bas', "10 DLOAD \"FILE\"\n");
+    $result = $run(array($cbmInput, '-m', 'CBM', '-o', 'cbm-basic4.prg'), $work);
+    $check($result['status'] === 0, 'CBM BASIC 4.0 disk command conversion succeeds');
+    $cbmPrg = is_file($work . DIRECTORY_SEPARATOR . 'cbm-basic4.prg') ? file_get_contents($work . DIRECTORY_SEPARATOR . 'cbm-basic4.prg') : '';
+    $check(strpos($cbmPrg, "\xD6\x20\x22FILE\x22") !== false, 'CBM BASIC 4.0 uses the DLOAD token');
+
+    $plus4Input = $writeFixture('plus4-basic35.bas', "10 GRAPHIC 1\n");
+    $result = $run(array($plus4Input, '-m', 'PLUS/4', '-o', 'plus4-basic35.prg'), $work);
+    $check($result['status'] === 0, 'Plus/4 BASIC 3.5 graphics command conversion succeeds');
+    $plus4Prg = is_file($work . DIRECTORY_SEPARATOR . 'plus4-basic35.prg') ? file_get_contents($work . DIRECTORY_SEPARATOR . 'plus4-basic35.prg') : '';
+    $check(strpos($plus4Prg, "\xDE\x20\x31") !== false, 'Plus/4 BASIC 3.5 uses the GRAPHIC token');
+
+    $result = $run(array($input, '-m', 'PLUS4', '-r', '-o', 'plus4.raw'), $work);
+    $check($result['status'] === 0, 'Plus/4 raw output conversion succeeds');
+    $plus4Raw = is_file($work . DIRECTORY_SEPARATOR . 'plus4.raw') ? file_get_contents($work . DIRECTORY_SEPARATOR . 'plus4.raw') : '';
+    $check(substr($plus4Raw, 0, 4) === pack('v2', 0x100C, 10), 'Plus/4 raw output omits the PRG load address');
+
+    $c128Input = $writeFixture('c128-basic70.bas', "10 BANK 0,1:GRAPHIC 2\n20 PRINT POT(1)\n");
+    $result = $run(array($c128Input, '-m', 'C128', '-o', 'c128-basic70.prg'), $work);
+    $check($result['status'] === 0, 'C128 BASIC 7.0 extended command conversion succeeds');
+    $c128Prg = is_file($work . DIRECTORY_SEPARATOR . 'c128-basic70.prg') ? file_get_contents($work . DIRECTORY_SEPARATOR . 'c128-basic70.prg') : '';
+    $check(strpos($c128Prg, "\xFE\x02\x20\x30\x2C\x31") !== false, 'C128 BASIC 7.0 BANK uses a two-byte token');
+    $check(strpos($c128Prg, "\xDE\x20\x32") !== false, 'C128 BASIC 7.0 GRAPHIC uses its single-byte token');
+    $check(strpos($c128Prg, "\xCE\x02\x28\x31\x29") !== false, 'C128 BASIC 7.0 POT uses a two-byte function token');
+
     $result = $run(array($input, '-m', 'C64', '-d', '-o', 'disk.prg'), $work);
     $check($result['status'] === 0, 'C64 D64 conversion succeeds');
     $disk = $checkFileHash('disk.d64', '0a4392033034e70ed7748b1f75cb64525232bd46e58d5e794d2f1b5af64ef0bb');
@@ -184,6 +263,13 @@ try {
     $check($response['status'] === 200, 'web mode accepts a supported input file');
     $check(strpos($response['body'], 'OK: wrote web.prg') !== false, 'web mode reports its generated output');
     $checkFileHash('web.prg', 'c3dea050ed45d4b2347a4b408ff0cb375a1dbd1b8d3166c51bbb0f3e4cf6531d');
+
+    $response = $httpGet('input=sample.bas&m=PLUS4&o=web-plus4.prg');
+    $check($response['status'] === 200, 'web mode accepts a Plus/4 machine profile');
+    $check(strpos($response['body'], 'OK: wrote web-plus4.prg') !== false, 'web mode reports its Plus/4 output');
+    $webPlus4Path = $work . DIRECTORY_SEPARATOR . 'web-plus4.prg';
+    $webPlus4 = is_file($webPlus4Path) ? file_get_contents($webPlus4Path) : '';
+    $check(substr($webPlus4, 0, 2) === "\x01\x10", 'web mode writes the Plus/4 BASIC load address');
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

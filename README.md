@@ -2,7 +2,7 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats as well as
-Commodore 64 BASIC V2.
+several Commodore BASIC dialects.
 
 ## Requirements
 
@@ -17,7 +17,8 @@ php batoco.php input.bas [options]
 The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
-`NF300`, or `C64`.
+`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, or `C128`. `VIC-20` and
+`PLUS/4` are also accepted.
 
 Examples:
 
@@ -28,12 +29,45 @@ php batoco.php input.bas -m SPECTRUM -n DEMO -o demo.tap
 # Create a Commodore 64 PRG file
 php batoco.php input.bas -m C64 -o demo.prg
 
+# Create files for other Commodore BASIC versions
+php batoco.php input.bas -m VIC20 -o demo-vic20.prg
+php batoco.php input.bas -m PET -o demo-pet.prg
+php batoco.php input.bas -m CBM -o demo-cbm.prg
+php batoco.php input.bas -m PLUS4 -o demo-plus4.prg
+php batoco.php input.bas -m C128 -o demo-c128.prg
+
 # Put the C64 program in a D64 disk image (creates demo.d64)
 php batoco.php input.bas -m C64 -d -o demo.prg
 ```
 
+## Commodore profiles
+
+| Machine option | BASIC dialect | Default PRG load address |
+| --- | --- | --- |
+| `C64` | BASIC 2.0 | `$0801` |
+| `VIC20` | BASIC 2.0 | `$1001` (unexpanded VIC-20) |
+| `PET` | PET BASIC 2.0 | `$0401` |
+| `CBM` | PET/CBM BASIC 4.0 | `$0401` |
+| `PLUS4` | BASIC 3.5 | `$1001` |
+| `C128` | BASIC 7.0 | `$1C01` (standard text mode) |
+
+The PET and CBM options make the ROM version explicit: `PET` targets BASIC 2.0
+and `CBM` targets BASIC 4.0, as found on later PET/CBM 4000 and 8000 machines.
+PET BASIC 1.0, CBM-II BASIC variants, and C128 bitmap-mode relocation are not
+selected automatically. The VIC-20 address is for the unexpanded memory map;
+expanded VIC-20 memory configurations are not configurable yet.
+
+All profiles produce tokenized PRG files; `-r` omits only the two-byte load
+address. `-cs` applies the PETSCII lowercase convention across Commodore
+profiles. D64 creation (`-d`, `-dn`) remains C64-only.
+
+The keyword tables follow VICE's PETCAT token reference:
+[CBM BASIC token codes](http://ftp.zimmers.net/anonftp/pub/cbm/programming/cbm-basic-tokens.txt).
+The default VIC-20 address varies with installed memory expansion; see
+[VIC-20 BASIC line storage](https://techtinkering.com/articles/basic-line-storage-on-the-vic-20/).
+
 For C64 disk images, `-n` sets the program name and `-dn` sets the disk name.
-Names are limited to 16 characters. `-cs` changes the C64 text case convention;
+Names are limited to 16 characters. `-cs` changes the Commodore text case convention;
 `-r` writes a raw program without the PRG load address. A D64 image requires a
 PRG file and cannot be combined with `-r`.
 
@@ -61,8 +95,9 @@ php tests/run.php
 
 The checks generate files in a temporary directory and remove them afterward.
 They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
-output; C64 tokenized PRG and D64 output; invalid C64 inputs/options; and web
-mode input/output filename restrictions.
+output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
+representative BASIC 3.5 and BASIC 7.0 extension tokens; C64 D64 output and
+invalid options; and web mode input/output filename restrictions.
 
 ## BASIC source notes
 

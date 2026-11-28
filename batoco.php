@@ -173,7 +173,7 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type, must be followed by one of these options SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
     echo "        -n      set Spectrum filename (to be given in tape header).\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
@@ -183,7 +183,7 @@ function usageHelp($exitCode = 1) {
     echo "        -w      output a WAV recording to play into the EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
-    echo "        -cs     C64 only: lowercase letters in text are the unshifted ones (petcat's way).\n";
+    echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
     echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
     echo "Deprecated Flags\n";
@@ -273,7 +273,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
                 case "-W" : $parseOptions->outputWav = true;break;
                 case "-WR" : $parseOptions->wavRate = intOption($needValue($currentParam), 8000, 192000, "WAV sample rate");break;
                 case "-WI" : $parseOptions->wavInvert = true;break;
-                case "-CS" : $parseOptions->c64SwapCase = true;break;
+                case "-CS" : $parseOptions->commodoreSwapCase = true;break;
                 case "-D" : $parseOptions->outputD64 = true;break;
                 case "-DN" : $parseOptions->diskName = $needValue($currentParam);break;
                 default: Error("$currentParam is not a valid option");
@@ -305,14 +305,14 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300)
+// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
 // w=on                     : output a WAV recording to play into the machine's EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
-// cs=on                    : C64 only, lowercase letters in text are the unshifted ones (the way petcat does it)
+// cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
 // d=on                     : C64 only, make a .D64 disk image holding the program (named by n= or the output file)
 // dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
 //e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
@@ -359,7 +359,7 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("W",$a) ) $parseOptions->outputWav = true;
     if (array_key_exists("WR",$a) ) $parseOptions->wavRate = intOption($a['WR'], 8000, 192000, "WAV sample rate");
     if (array_key_exists("WI",$a) ) $parseOptions->wavInvert = true;
-    if (array_key_exists("CS",$a) ) $parseOptions->c64SwapCase = true;
+    if (array_key_exists("CS",$a) ) $parseOptions->commodoreSwapCase = true;
     if (array_key_exists("D",$a) ) $parseOptions->outputD64 = true;
     if (array_key_exists("DN",$a) ) $parseOptions->diskName = $a['DN'];
 
@@ -418,16 +418,16 @@ function webFinish($parseOptions)
 }
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
-//=================================== Commodore 64 ===================================
+//=================================== Commodore BASIC ===================================
 //A BASIC V2 program is a .PRG file: the load address ($0801), then each line as a pointer to the next line,
 //the line number, the tokenised text and a zero byte, and finally two zero bytes.
-define("DEFAULT_OUTPUT_C64", "out.prg");
+define("DEFAULT_OUTPUT_COMMODORE", "out.prg");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 
-//BASIC V2 keywords in token order, the first is token $80. Like the real tokeniser, the first keyword in this
+//Common BASIC V2 keywords in token order, the first is token $80. Like the real tokeniser, the first keyword in this
 //order that matches is used, which is why TOTAL becomes TO + TAL and GOTO is found before GO.
-function c64Keywords()
+function commodoreBasic2Keywords()
 {
     return array("END","FOR","NEXT","DATA","INPUT#","INPUT","DIM","READ","LET","GOTO","RUN","IF","RESTORE","GOSUB",
         "RETURN","REM","STOP","ON","WAIT","LOAD","SAVE","VERIFY","DEF","POKE","PRINT#","PRINT","CONT","LIST","CLR",
@@ -436,8 +436,110 @@ function c64Keywords()
         "LEN","STR$","VAL","ASC","CHR$","LEFT$","RIGHT$","MID$","GO");
 }
 
+function isCommodoreMachine($machineType)
+{
+    return in_array(strtoupper($machineType), array("C64", "VIC20", "PET", "CBM", "PLUS4", "C128"), true);
+}
+
+function normalizeMachineType($machineType)
+{
+    $compact = strtoupper(preg_replace('/[\s\-\/]+/', '', trim($machineType)));
+    if($compact == "PETCBM")
+        Error("Choose -m PET for BASIC 2.0 or -m CBM for BASIC 4.0.");
+    $aliases = array("VIC20" => "VIC20", "PLUS4" => "PLUS4", "COMMODORE64" => "C64", "COMMODORE128" => "C128");
+    return isset($aliases[$compact]) ? $aliases[$compact] : strtoupper(trim($machineType));
+}
+
+function commodoreMachineProfile($machineType)
+{
+    $profiles = array(
+        "C64" => array("name" => "C64", "basic" => "2.0", "loadAddress" => C64_LOAD_ADDRESS),
+        "VIC20" => array("name" => "VIC-20", "basic" => "2.0", "loadAddress" => 0x1001),
+        "PET" => array("name" => "PET BASIC 2.0", "basic" => "2.0", "loadAddress" => 0x0401),
+        "CBM" => array("name" => "PET/CBM BASIC 4.0", "basic" => "4.0", "loadAddress" => 0x0401),
+        "PLUS4" => array("name" => "Plus/4", "basic" => "3.5", "loadAddress" => 0x1001),
+        "C128" => array("name" => "Commodore 128", "basic" => "7.0", "loadAddress" => 0x1C01)
+    );
+    $machineType = strtoupper($machineType);
+    if(!isset($profiles[$machineType]))
+        Error("No Commodore BASIC profile is defined for ".$machineType.".");
+    return $profiles[$machineType];
+}
+
+//The common V2 tokens plus each machine's extensions. Extended C128 tokens are
+//stored as their actual two-byte prefix sequences.
+function commodoreKeywordTokens($machineType)
+{
+    static $cache = array();
+    $machineType = strtoupper($machineType);
+    if(isset($cache[$machineType])) return $cache[$machineType];
+    $entries = array();
+    foreach(commodoreBasic2Keywords() as $index => $keyword)
+        $entries[] = array("token" => 0x80 + $index, "keyword" => $keyword, "bytes" => array(0x80 + $index));
+
+    $extensions = array();
+    if($machineType == "CBM")
+    {
+        $extensions = array(
+            0xCC => "CONCAT", 0xCD => "DOPEN", 0xCE => "DCLOSE", 0xCF => "RECORD",
+            0xD0 => "HEADER", 0xD1 => "COLLECT", 0xD2 => "BACKUP", 0xD3 => "COPY",
+            0xD4 => "APPEND", 0xD5 => "DSAVE", 0xD6 => "DLOAD", 0xD7 => "CATALOG",
+            0xD8 => "RENAME", 0xD9 => "SCRATCH", 0xDA => "DIRECTORY"
+        );
+    }
+    elseif($machineType == "PLUS4" || $machineType == "C128")
+    {
+        $extensions = array(
+            0xCC => "RGR", 0xCD => "RCLR",
+            0xCF => "JOY", 0xD0 => "RDOT", 0xD1 => "DEC", 0xD2 => "HEX$",
+            0xD3 => "ERR$", 0xD4 => "INSTR",
+            0xD5 => "ELSE", 0xD6 => "RESUME", 0xD7 => "TRAP", 0xD8 => "TRON",
+            0xD9 => "TROFF", 0xDA => "SOUND", 0xDB => "VOL", 0xDC => "AUTO",
+            0xDD => "PUDEF", 0xDE => "GRAPHIC", 0xDF => "PAINT", 0xE0 => "CHAR",
+            0xE1 => "BOX", 0xE2 => "CIRCLE", 0xE3 => "GSHAPE", 0xE4 => "SSHAPE",
+            0xE5 => "DRAW", 0xE6 => "LOCATE", 0xE7 => "COLOR", 0xE8 => "SCNCLR",
+            0xE9 => "SCALE", 0xEA => "HELP", 0xEB => "DO", 0xEC => "LOOP",
+            0xED => "EXIT", 0xEE => "DIRECTORY", 0xEF => "DSAVE", 0xF0 => "DLOAD",
+            0xF1 => "HEADER", 0xF2 => "SCRATCH", 0xF3 => "COLLECT", 0xF4 => "COPY",
+            0xF5 => "RENAME", 0xF6 => "BACKUP", 0xF7 => "DELETE", 0xF8 => "RENUMBER",
+            0xF9 => "KEY", 0xFA => "MONITOR", 0xFB => "USING", 0xFC => "UNTIL",
+            0xFD => "WHILE"
+        );
+        if($machineType == "PLUS4") $extensions[0xCE] = "RLUM";
+    }
+    foreach($extensions as $token => $keyword)
+        $entries[] = array("token" => (int)$token, "keyword" => $keyword, "bytes" => array((int)$token));
+
+    if($machineType == "C128")
+    {
+        $prefixed = array(
+            0xCE02 => "POT", 0xCE03 => "BUMP", 0xCE04 => "PEN", 0xCE05 => "RSPPOS",
+            0xCE06 => "RSPRITE", 0xCE07 => "RSPCOLOR", 0xCE08 => "XOR",
+            0xCE09 => "RWINDOW", 0xCE0A => "POINTER",
+            0xFE02 => "BANK", 0xFE03 => "FILTER", 0xFE04 => "PLAY", 0xFE05 => "TEMPO",
+            0xFE06 => "MOVSPR", 0xFE07 => "SPRITE", 0xFE08 => "SPRCOLOR",
+            0xFE09 => "RREG", 0xFE0A => "ENVELOPE", 0xFE0B => "SLEEP",
+            0xFE0C => "CATALOG", 0xFE0D => "DOPEN", 0xFE0E => "APPEND",
+            0xFE0F => "DCLOSE", 0xFE10 => "BSAVE", 0xFE11 => "BLOAD",
+            0xFE12 => "RECORD", 0xFE13 => "CONCAT", 0xFE14 => "DVERIFY",
+            0xFE15 => "DCLEAR", 0xFE16 => "SPRSAV", 0xFE17 => "COLLISION",
+            0xFE18 => "BEGIN", 0xFE19 => "BEND", 0xFE1A => "WINDOW",
+            0xFE1B => "BOOT", 0xFE1C => "WIDTH", 0xFE1D => "SPRDEF",
+            0xFE1E => "QUIT", 0xFE1F => "STASH", 0xFE21 => "FETCH",
+            0xFE23 => "SWAP", 0xFE24 => "OFF", 0xFE25 => "FAST", 0xFE26 => "SLOW"
+        );
+        foreach($prefixed as $token => $keyword)
+            $entries[] = array("token" => (int)$token, "keyword" => $keyword,
+                "bytes" => array(($token >> 8) & 0xFF, $token & 0xFF));
+    }
+
+    usort($entries, function($a, $b) { return $a["token"] <=> $b["token"]; });
+    $cache[$machineType] = $entries;
+    return $cache[$machineType];
+}
+
 //Names for the control and graphics codes that can go in {braces}, the same names VICE's petcat uses
-function c64ControlCodes()
+function commodoreControlCodes()
 {
     return array(
         'ctrl-a'=>0x01, 'ctrl-b'=>0x02, 'stop'=>0x03, 'ctrl-d'=>0x04, 'wht'=>0x05, 'ctrl-f'=>0x06,
@@ -459,10 +561,10 @@ function c64ControlCodes()
     );
 }
 
-function initC64Arrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues)
+function initCommodoreArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues, $machineType)
 {
     $keywordArray = array();
-    foreach(c64Keywords() as $index => $keyword) $keywordArray[$keyword] = 0x80 + $index;
+    foreach(commodoreKeywordTokens($machineType) as $entry) $keywordArray[$entry["keyword"]] = $entry["bytes"];
     $characterArray = array();
     $controlCodeArray = array();
     $controlCodeValues = array();
@@ -470,10 +572,10 @@ function initC64Arrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$c
 
 //The bytes for a {control code}: a name like {clr}, a number like {147} or {$93}, with an optional repeat count
 //such as {3 down} or {down*3}
-function c64ControlBytes($content, $where)
+function commodoreControlBytes($content, $where)
 {
     static $codes = null;
-    if($codes === null) $codes = c64ControlCodes();
+    if($codes === null) $codes = commodoreControlCodes();
     $content = trim($content);
     $count = 1;
     if(preg_match('/^(\d+)\s+(.+)$/', $content, $m)) { $count = (int)$m[1]; $content = trim($m[2]); }
@@ -493,9 +595,9 @@ function c64ControlBytes($content, $where)
 }
 
 //One character of text (inside quotes, after REM or in DATA) as a PETSCII code. Returns array(code, next position).
-//Uppercase letters are the unshifted letters that show as capitals in the C64's start-up character set.
+//Uppercase letters are unshifted letters in the standard Commodore start-up character set.
 //With $swapCase (petcat's way) lowercase letters are the unshifted ones, which suits the lowercase character set.
-function c64Char($text, $i, $swapCase, $where)
+function commodoreChar($text, $i, $swapCase, $where)
 {
     $c = $text[$i];
     $o = ord($c);
@@ -508,7 +610,7 @@ function c64Char($text, $i, $swapCase, $where)
     if($c >= 'A' && $c <= 'Z') return array($swapCase ? $o + 0x80 : $o, $i + 1);
     if($c >= 'a' && $c <= 'z')
     {
-        $GLOBALS['c64SawLowercase'] = true;
+        $GLOBALS['commodoreSawLowercase'] = true;
         return array($swapCase ? $o - 0x20 : $o + 0x60, $i + 1);
     }
     if($o >= 0x20 && $o <= 0x5F) return array($o, $i + 1); //Includes [ \ ] ^ and _ which are the pound, arrow and bracket codes
@@ -517,23 +619,22 @@ function c64Char($text, $i, $swapCase, $where)
 }
 
 //One item of text: a character or a whole {control code}. Returns array(list of bytes, next position).
-function c64TextItem($text, $i, $swapCase, $where)
+function commodoreTextItem($text, $i, $swapCase, $where)
 {
     if($text[$i] == '{')
     {
         $end = strpos($text, '}', $i);
         if($end === false) Error("Missing } after a { code".$where);
-        return array(c64ControlBytes(substr($text, $i + 1, $end - $i - 1), $where), $end + 1);
+        return array(commodoreControlBytes(substr($text, $i + 1, $end - $i - 1), $where), $end + 1);
     }
-    $item = c64Char($text, $i, $swapCase, $where);
+    $item = commodoreChar($text, $i, $swapCase, $where);
     return array(array($item[0]), $item[1]);
 }
 
-//Turn the text of one line (after the line number) into tokenised bytes, the way the C64 does when a line is typed
-function c64Crunch($text, $swapCase, $where)
+//Turn one numbered line into tokenised bytes, following the selected machine's keyword table.
+function commodoreCrunch($text, $swapCase, $where, $machineType = "C64")
 {
-    static $keywords = null;
-    if($keywords === null) $keywords = c64Keywords();
+    $keywords = commodoreKeywordTokens($machineType);
     $out = array();
     $length = strlen($text);
     $i = 0;
@@ -545,7 +646,7 @@ function c64Crunch($text, $swapCase, $where)
         if($inQuote)
         {
             if($c == '"') { $inQuote = false; $out[] = 0x22; $i++; continue; }
-            $item = c64TextItem($text, $i, $swapCase, $where);
+            $item = commodoreTextItem($text, $i, $swapCase, $where);
             $out = array_merge($out, $item[0]);
             $i = $item[1];
             continue;
@@ -555,7 +656,7 @@ function c64Crunch($text, $swapCase, $where)
         {
             //DATA items are plain text up to the next colon
             if($c == ':') { $inData = false; $out[] = 0x3A; $i++; continue; }
-            $item = c64TextItem($text, $i, $swapCase, $where);
+            $item = commodoreTextItem($text, $i, $swapCase, $where);
             $out = array_merge($out, $item[0]);
             $i = $item[1];
             continue;
@@ -563,12 +664,13 @@ function c64Crunch($text, $swapCase, $where)
         if($c == ' ' || $c == "\t") { $out[] = 0x20; $i++; continue; }
         if($c == '?') { $out[] = 0x99; $i++; continue; } //? is short for PRINT
         $matched = false;
-        foreach($keywords as $index => $keyword)
+        foreach($keywords as $entry)
         {
+            $keyword = $entry["keyword"];
             $size = strlen($keyword);
             if(strncasecmp(substr($text, $i, $size), $keyword, $size) === 0 && $i + $size <= $length)
             {
-                $out[] = 0x80 + $index;
+                $out = array_merge($out, $entry["bytes"]);
                 $i += $size;
                 $matched = true;
                 if($keyword == "REM")
@@ -576,7 +678,7 @@ function c64Crunch($text, $swapCase, $where)
                     //Everything after REM is a comment, quotes mean nothing
                     while($i < $length)
                     {
-                        $item = c64TextItem($text, $i, $swapCase, $where);
+                        $item = commodoreTextItem($text, $i, $swapCase, $where);
                         $out = array_merge($out, $item[0]);
                         $i = $item[1];
                     }
@@ -589,7 +691,7 @@ function c64Crunch($text, $swapCase, $where)
         if($c == '{')
             Error("Control codes like {clr} can only be used inside quotes, REM or DATA".$where);
         if(ctype_alpha($c)) { $out[] = ord(strtoupper($c)); $i++; continue; } //Letters in code are always the unshifted ones
-        $item = c64Char($text, $i, $swapCase, $where);
+        $item = commodoreChar($text, $i, $swapCase, $where);
         $out[] = $item[0];
         $i = $item[1];
     }
@@ -597,13 +699,14 @@ function c64Crunch($text, $swapCase, $where)
 }
 
 //The first keyword hidden in a variable name, if any. The tokeniser would split the name there.
-function c64KeywordInName($name)
+function commodoreKeywordInName($name, $machineType)
 {
-    $keywords = c64Keywords();
+    $keywords = commodoreKeywordTokens($machineType);
     for($i = 0; $i < strlen($name); $i++)
     {
-        foreach($keywords as $keyword)
+        foreach($keywords as $entry)
         {
+            $keyword = $entry["keyword"];
             $size = strlen($keyword);
             if(strncasecmp(substr($name, $i), $keyword, $size) === 0 && strlen($name) - $i >= $size) return $keyword;
         }
@@ -611,22 +714,22 @@ function c64KeywordInName($name)
     return null;
 }
 
-//Check the alias names for the C64's rules: no keywords hidden inside, and only two characters count
-function c64CheckAliases($aliases)
+//Check the aliases against the selected Commodore dialect and its two-character names.
+function commodoreCheckAliases($aliases, $machineType)
 {
     $significant = array();
     foreach($aliases as $long => $short)
     {
-        $hidden = c64KeywordInName(rtrim($short, '$'));
+        $hidden = commodoreKeywordInName(rtrim($short, '$'), $machineType);
         if($hidden !== null)
-            Error("The alias ".$long."=".$short." won't work, the C64 would read the keyword ".$hidden." inside ".$short.".");
+            Error("The alias ".$long."=".$short." won't work, the ".$machineType." would read the keyword ".$hidden." inside ".$short.".");
         $suffix = (substr($short, -1) === '$') ? '$' : '';
         $significant[substr(rtrim($short, '$'), 0, 2).$suffix][$short] = true;
     }
     foreach($significant as $key => $names)
     {
         if(count($names) > 1)
-            Warning("On the C64 only the first two characters of a variable name count, so ".implode(" and ", array_keys($names))." are the same variable.");
+            Warning("On the ".$machineType." only the first two characters of a variable name count, so ".implode(" and ", array_keys($names))." are the same variable.");
     }
 }
 
@@ -794,12 +897,16 @@ function c64DiskNames($parseOptions)
     return array($fileName, $diskName);
 }
 
-//Write the program as a C64 .PRG file
-function writeC64Prg($basicLines, &$parseOptions)
+//Write the program as a tokenized Commodore .PRG file
+function writeCommodorePrg($basicLines, &$parseOptions)
 {
-    $GLOBALS['c64SawLowercase'] = false;
-    $swapCase = $parseOptions->c64SwapCase;
-    $address = C64_LOAD_ADDRESS;
+    $GLOBALS['commodoreSawLowercase'] = false;
+    $swapCase = $parseOptions->commodoreSwapCase;
+    $machineType = $parseOptions->machineType;
+    $profile = commodoreMachineProfile($machineType);
+    $address = $profile["loadAddress"];
+    if($parseOptions->verboseMode)
+        echo "Using ".$profile["name"]." BASIC ".$profile["basic"]." at load address $".strtoupper(dechex($address)).PHP_EOL;
     $position = $address;
     $body = '';
     $lastNumber = -1;
@@ -812,24 +919,24 @@ function writeC64Prg($basicLines, &$parseOptions)
         $number = (int)$m[1];
         $where = " (line ".$number.")";
         if($number > 63999)
-            Error("Line number ".$number." is too big, the C64 allows up to 63999.");
+            Error("Line number ".$number." is too big, the ".$profile["name"]." allows up to 63999.");
         if($number <= $lastNumber)
-            Error("Line ".$number." doesn't come after line ".$lastNumber.", C64 line numbers must increase.");
-        //A line with just a number deletes that line on a real C64, so there is nothing to store
+            Error("Line ".$number." doesn't come after line ".$lastNumber.", ".$profile["name"]." line numbers must increase.");
+        //A line with just a number deletes that line on a real Commodore, so there is nothing to store
         if(trim($m[2]) === '') continue;
         $lastNumber = $number;
-        $bytes = c64Crunch($m[2], $swapCase, $where);
+        $bytes = commodoreCrunch($m[2], $swapCase, $where, $machineType);
         $next = $position + 4 + count($bytes) + 1;
-        if($next > 0xFFFF) Error("The program is too big for the C64.");
+        if($next > 0xFFFF) Error("The program is too big for the ".$profile["name"].".");
         $body .= pack('vv', $next, $number).implode('', array_map('chr', $bytes))."\0";
         $position = $next;
     }
     $body .= "\0\0";
     $position += 2;
-    if($position > C64_BASIC_LIMIT)
+    if($machineType == "C64" && $position > C64_BASIC_LIMIT)
         Warning("The program is ".($position - $address)." bytes, more than the ".(C64_BASIC_LIMIT - $address)." bytes of BASIC memory on a C64.");
-    if($GLOBALS['c64SawLowercase'] && !$swapCase)
-        Warning("Lowercase letters in text become shifted characters, which show as graphics in the C64's start-up character set. Use capitals, or add {swlc} and the -cs option for lowercase text.");
+    if($GLOBALS['commodoreSawLowercase'] && !$swapCase)
+        Warning("Lowercase letters in text become shifted characters, which show as graphics in the ".$profile["name"]."'s start-up character set. Use capitals, or add {swlc} and the -cs option for lowercase text.");
     $out = ($parseOptions->outputFormat == "RAW") ? $body : pack('v', $address).$body;
     if($parseOptions->outputD64)
     {
@@ -2007,6 +2114,7 @@ function prependTZXHeader(&$parseOptions)
 
 function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$controlCodeValues, &$parseOptions)
 {
+    $parseOptions->machineType = normalizeMachineType($parseOptions->machineType);
     switch ($parseOptions->machineType)
     {
         case "SPECTRUM" :
@@ -2093,17 +2201,22 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
         case "C64" :
-            initC64Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
-            $parseOptions->subMachine = "C64";
+        case "VIC20" :
+        case "PET" :
+        case "CBM" :
+        case "PLUS4" :
+        case "C128" :
+            initCommodoreArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues, $parseOptions->machineType);
+            $parseOptions->subMachine = $parseOptions->machineType;
             $parseOptions->caseSensitive = false;
             $parseOptions->lineEnding = 0x00;
             //-r gives the program without its load address, anything else is a .PRG
             if($parseOptions->outputFormat == "TAP")
                 $parseOptions->outputFormat = "PRG";
             elseif($parseOptions->outputFormat != "RAW")
-                Error("The C64 can only make .PRG files, or raw programs with -r.");
+                Error("A Commodore machine can only make .PRG files, or raw programs with -r.");
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
-                $parseOptions->outputFilename = DEFAULT_OUTPUT_C64;
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_COMMODORE;
             break;
 
         case "NEXT" :
@@ -2117,7 +2230,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
         default :
-            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64");
+            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128");
         }
 }
 
@@ -2146,6 +2259,11 @@ function checkOutputFile(&$parseOptions)
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".O";
                 break;
             case "C64" :
+            case "VIC20" :
+            case "PET" :
+            case "CBM" :
+            case "PLUS4" :
+            case "C128" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".PRG";
                 break;
             default:
@@ -2176,7 +2294,7 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
                 break;
             case "PRG":
-                if($parseOptions->machineType !== "C64")
+                if(!isCommodoreMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "WAV":
@@ -3651,7 +3769,7 @@ $parseOptions->outputTZX = false;
 $parseOptions->outputWav = false;
 $parseOptions->wavRate = 44100;
 $parseOptions->wavInvert = false;
-$parseOptions->c64SwapCase = false;
+$parseOptions->commodoreSwapCase = false;
 $parseOptions->outputD64 = false;
 $parseOptions->diskName = null;
 $parseOptions->outputPlus3DOSFileMode = false;
@@ -3715,7 +3833,7 @@ if($parseOptions->outputWav)
         case "O80":
             break;
         case "PRG":
-            Error("WAV output isn't available for the C64 yet.");
+            Error("WAV output isn't available for Commodore PRG files.");
         default:
             Error("WAV output needs a tape format, so it can't be used with -r (raw) or the +3DOS and Next disk files. Use -m SPECTRUM for tape.");
     }
@@ -3910,16 +4028,16 @@ foreach ($basicLines as $CurrentLine)
                 //#!basic-vars:COUNT=5¦A$=HELLO and #!basic-array:A=1,2,3 or #!basic-dim:A=10 work, but not string arrays,
                 //fractions, or arrays with more than one dimension.
 
-                //Commodore 64 (-m C64) makes a .PRG file with BASIC V2 tokens (use -r for the program without its load address).
+                //Commodore profiles make tokenized .PRG files using the selected BASIC dialect (use -r to omit the load address).
                 //Keywords can be in any case, and ? means PRINT. Put control codes in {braces} inside quotes, REM or DATA:
                 //{clr} {home} {red} {down} {rvon} and so on (the names VICE's petcat uses), {$93} or {147} for any code,
                 //{3 down} or {down*3} to repeat one, {pi} for the pi symbol. Capital letters in text are the unshifted
-                //letters that show as capitals when the C64 starts up. Use {swlc} and the -cs option if you want lowercase
+                //letters that show as capitals when the machine starts up. Use {swlc} and the -cs option if you want lowercase
                 //text the way petcat writes it. Line numbers must go up (to 63999). #!basic-vars: #!basic-dim: and
                 //#!basic-array: aren't available (variables aren't stored in the file) and #!basic-start does nothing,
-                //type RUN. #!var-alias: is handy here: only the first two characters of a name count, and the C64 splits
+                //type RUN. #!var-alias: is handy here: only the first two characters of a name count, and the tokeniser splits
                 //keywords hidden in names (TOTAL is read as TO and TAL), so write SCORE=S and use SCORE in the program.
-                //Like the real C64, text after DATA is left alone until the next colon, even after a quoted string.
+                //Like the real Commodore tokeniser, text after DATA is left alone until the next colon, even after a quoted string.
 
                 //-d makes a .D64 disk image (35 tracks) holding the program as one PRG file, laid out the way the 1541 does it.
                 //The file is named by -n, or else by the output file name, and the disk by -dn (up to 16 characters each,
@@ -4237,19 +4355,19 @@ if(count($parseOptions->varAliases) > 0)
     foreach ($basicLines as $aliasKey => $aliasLine)
         $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
 }
-//The C64 doesn't use the Sinclair tokeniser below, it has its own
-if($parseOptions->subMachine == "C64")
+//Commodore machines don't use the Sinclair tokeniser below.
+if(isCommodoreMachine($parseOptions->machineType))
 {
     if(count($parseOptions->varSpecs) > 0)
-        Error("#!basic-vars:, #!basic-dim: and #!basic-array: can't be used on the C64, its variables aren't stored in the program file.");
+        Error("#!basic-vars:, #!basic-dim: and #!basic-array: can't be used on Commodore machines, their variables aren't stored in the program file.");
     if($parseOptions->outputTZX)
         Error("TZX files are only for the Spectrum and Timex.");
     if($parseOptions->outputFormat != "PRG" && $parseOptions->outputFormat != "RAW")
-        Error("The C64 can only make .PRG files, or raw programs with -r.");
+        Error("A Commodore machine can only make .PRG files, or raw programs with -r.");
     if($parseOptions->autostartLine != 0x8000)
-        Warning("Auto-start has no effect on the C64, type RUN to start the program.");
-    c64CheckAliases($parseOptions->varAliases);
-    writeC64Prg($basicLines, $parseOptions);
+        Warning("Auto-start has no effect on Commodore BASIC, type RUN to start the program.");
+    commodoreCheckAliases($parseOptions->varAliases, $parseOptions->machineType);
+    writeCommodorePrg($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);
