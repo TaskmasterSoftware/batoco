@@ -1,1 +1,1 @@
-modules = ["php-8.2"]
+modules = ["php-8.2", "python-base-3.13"]

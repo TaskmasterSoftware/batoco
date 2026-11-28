@@ -173,9 +173,9 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum filename (to be given in tape header).\n";
+    echo "        -n      set Spectrum or BBC tape filename (up to 10 characters).\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
@@ -305,7 +305,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128)
+// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
@@ -414,14 +414,21 @@ function webFinish($parseOptions)
     header("Content-Type: text/plain; charset=utf-8");
     if($parseOptions->verboseMode)
         echo $log;
-    echo "OK: wrote ".$parseOptions->outputFilename." (".filesize($parseOptions->outputFilename)." bytes)".PHP_EOL;
+    $outputFiles = isset($parseOptions->outputFiles) ? $parseOptions->outputFiles : array($parseOptions->outputFilename);
+    foreach($outputFiles as $filename)
+        echo "OK: wrote ".$filename." (".filesize($filename)." bytes)".PHP_EOL;
 }
+
+require_once __DIR__.DIRECTORY_SEPARATOR."bbc-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
 //A BASIC V2 program is a .PRG file: the load address ($0801), then each line as a pointer to the next line,
 //the line number, the tokenised text and a zero byte, and finally two zero bytes.
 define("DEFAULT_OUTPUT_COMMODORE", "out.prg");
+define("DEFAULT_OUTPUT_BBC", "out.bbc");
+define("DEFAULT_OUTPUT_CPC", "out.bas");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 
@@ -446,7 +453,25 @@ function normalizeMachineType($machineType)
     $compact = strtoupper(preg_replace('/[\s\-\/]+/', '', trim($machineType)));
     if($compact == "PETCBM")
         Error("Choose -m PET for BASIC 2.0 or -m CBM for BASIC 4.0.");
-    $aliases = array("VIC20" => "VIC20", "PLUS4" => "PLUS4", "COMMODORE64" => "C64", "COMMODORE128" => "C128");
+    $aliases = array(
+        "VIC20" => "VIC20",
+        "PLUS4" => "PLUS4",
+        "COMMODORE64" => "C64",
+        "COMMODORE128" => "C128",
+        "BBC" => "BBCMICRO",
+        "BBCMICRO" => "BBCMICRO",
+        "BBCMASTER" => "BBCMASTER",
+        "MASTER" => "BBCMASTER",
+        "MASTER128" => "BBCMASTER",
+        "ACORNELECTRON" => "ELECTRON",
+        "ELECTRON" => "ELECTRON",
+        "464" => "CPC464",
+        "CPC464" => "CPC464",
+        "664" => "CPC664",
+        "CPC664" => "CPC664",
+        "6128" => "CPC6128",
+        "CPC6128" => "CPC6128"
+    );
     return isset($aliases[$compact]) ? $aliases[$compact] : strtoupper(trim($machineType));
 }
 
@@ -2219,6 +2244,31 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_COMMODORE;
             break;
 
+        case "BBCMICRO" :
+        case "BBCMASTER" :
+        case "ELECTRON" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "BBC";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_BBC;
+            break;
+
+        case "CPC464" :
+        case "CPC664" :
+        case "CPC6128" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x00;
+            if($parseOptions->outputFormat == "TAP")
+                $parseOptions->outputFormat = "CPC";
+            elseif($parseOptions->outputFormat != "RAW")
+                Error("An Amstrad CPC can only make AMSDOS .BAS files, or headerless tokenized programs with -r.");
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_CPC;
+            break;
+
         case "NEXT" :
             initZX81Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
@@ -2230,7 +2280,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
         default :
-            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128");
+            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128");
         }
 }
 
@@ -2266,6 +2316,16 @@ function checkOutputFile(&$parseOptions)
             case "C128" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".PRG";
                 break;
+            case "BBCMICRO" :
+            case "BBCMASTER" :
+            case "ELECTRON" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BBC";
+                break;
+            case "CPC464" :
+            case "CPC664" :
+            case "CPC6128" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
+                break;
             default:
                 Warning("Machine type unknown adding TAP extension");
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
@@ -2295,6 +2355,16 @@ function checkOutputFile(&$parseOptions)
                 break;
             case "PRG":
                 if(!isCommodoreMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "BBC":
+            case "TOK":
+            case "UEF":
+                if(!isBbcMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "BAS":
+                if(!isCpcMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "WAV":
@@ -4354,6 +4424,20 @@ if(count($parseOptions->varAliases) > 0)
 {
     foreach ($basicLines as $aliasKey => $aliasLine)
         $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
+}
+if(isBbcMachine($parseOptions->machineType))
+{
+    writeBbcOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isCpcMachine($parseOptions->machineType))
+{
+    writeCpcOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
 }
 //Commodore machines don't use the Sinclair tokeniser below.
 if(isCommodoreMachine($parseOptions->machineType))

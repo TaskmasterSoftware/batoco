@@ -1,0 +1,489 @@
+<?php
+
+// Locomotive BASIC 1.0/1.1 tokenized programs for classic Amstrad CPC models.
+
+function isCpcMachine($machineType)
+{
+    return in_array(strtoupper($machineType), array("CPC464", "CPC664", "CPC6128"), true);
+}
+
+function cpcMachineProfile($machineType)
+{
+    $profiles = array(
+        "CPC464" => array("name" => "Amstrad CPC 464", "basic" => "1.0"),
+        "CPC664" => array("name" => "Amstrad CPC 664", "basic" => "1.1"),
+        "CPC6128" => array("name" => "Amstrad CPC 6128", "basic" => "1.1")
+    );
+    $machineType = strtoupper($machineType);
+    if(!isset($profiles[$machineType]))
+        Error("No Amstrad CPC profile is defined for ".$machineType.".");
+    return $profiles[$machineType];
+}
+
+function cpcBasicKeywords($basicVersion)
+{
+    static $base = null;
+    if($base === null)
+    {
+        $base = array(
+            "AFTER"=>0x80, "AUTO"=>0x81, "BORDER"=>0x82, "CALL"=>0x83, "CAT"=>0x84,
+            "CHAIN"=>0x85, "CLEAR"=>0x86, "CLG"=>0x87, "CLOSEIN"=>0x88, "CLOSEOUT"=>0x89,
+            "CLS"=>0x8A, "CONT"=>0x8B, "DATA"=>0x8C, "DEF"=>0x8D, "DEFINT"=>0x8E,
+            "DEFREAL"=>0x8F, "DEFSTR"=>0x90, "DEG"=>0x91, "DELETE"=>0x92, "DIM"=>0x93,
+            "DRAW"=>0x94, "DRAWR"=>0x95, "EDIT"=>0x96, "ELSE"=>0x97, "END"=>0x98,
+            "ENT"=>0x99, "ENV"=>0x9A, "ERASE"=>0x9B, "ERROR"=>0x9C, "EVERY"=>0x9D,
+            "FOR"=>0x9E, "GOSUB"=>0x9F, "GOTO"=>0xA0, "IF"=>0xA1, "INK"=>0xA2,
+            "INPUT"=>0xA3, "KEY"=>0xA4, "LET"=>0xA5, "LINE"=>0xA6, "LIST"=>0xA7,
+            "LOAD"=>0xA8, "LOCATE"=>0xA9, "MEMORY"=>0xAA, "MERGE"=>0xAB, "MID$"=>0xAC,
+            "MODE"=>0xAD, "MOVE"=>0xAE, "MOVER"=>0xAF, "NEXT"=>0xB0, "NEW"=>0xB1,
+            "ON"=>0xB2, "ON BREAK"=>0xB3, "ON ERROR GOTO"=>0xB4,
+            "ON ERROR GO TO"=>0xB4, "ON SQ"=>0xB5,
+            "OPENIN"=>0xB6, "OPENOUT"=>0xB7, "ORIGIN"=>0xB8, "OUT"=>0xB9, "PAPER"=>0xBA,
+            "PEN"=>0xBB, "PLOT"=>0xBC, "PLOTR"=>0xBD, "POKE"=>0xBE, "PRINT"=>0xBF,
+            "'"=>0xC0, "RAD"=>0xC1, "RANDOMIZE"=>0xC2, "READ"=>0xC3, "RELEASE"=>0xC4,
+            "REM"=>0xC5, "RENUM"=>0xC6, "RESTORE"=>0xC7, "RESUME"=>0xC8, "RETURN"=>0xC9,
+            "RUN"=>0xCA, "SAVE"=>0xCB, "SOUND"=>0xCC, "SPEED"=>0xCD, "STOP"=>0xCE,
+            "SYMBOL"=>0xCF, "TAG"=>0xD0, "TAGOFF"=>0xD1, "TROFF"=>0xD2, "TRON"=>0xD3,
+            "WAIT"=>0xD4, "WEND"=>0xD5, "WHILE"=>0xD6, "WIDTH"=>0xD7, "WINDOW"=>0xD8,
+            "WRITE"=>0xD9, "ZONE"=>0xDA, "DI"=>0xDB, "EI"=>0xDC,
+            "ERL"=>0xE3, "FN"=>0xE4, "SPC"=>0xE5, "STEP"=>0xE6, "SWAP"=>0xE7,
+            "TAB"=>0xEA, "THEN"=>0xEB, "TO"=>0xEC, "USING"=>0xED,
+            ">="=>0xF0, "<>"=>0xF2, "<="=>0xF3, "=>"=>0xF0, "=<"=>0xF3,
+            "AND"=>0xFA, "MOD"=>0xFB, "OR"=>0xFC, "XOR"=>0xFD, "NOT"=>0xFE,
+            "GO SUB"=>0x9F, "GO TO"=>0xA0,
+            "ABS"=>array(0xFF,0x00), "ASC"=>array(0xFF,0x01), "ATN"=>array(0xFF,0x02),
+            "CHR$"=>array(0xFF,0x03), "CINT"=>array(0xFF,0x04), "COS"=>array(0xFF,0x05),
+            "CREAL"=>array(0xFF,0x06), "EXP"=>array(0xFF,0x07), "FIX"=>array(0xFF,0x08),
+            "FRE"=>array(0xFF,0x09), "INKEY"=>array(0xFF,0x0A), "INP"=>array(0xFF,0x0B),
+            "INT"=>array(0xFF,0x0C), "JOY"=>array(0xFF,0x0D), "LEN"=>array(0xFF,0x0E),
+            "LOG"=>array(0xFF,0x0F), "LOG10"=>array(0xFF,0x10), "LOWER$"=>array(0xFF,0x11),
+            "PEEK"=>array(0xFF,0x12), "REMAIN"=>array(0xFF,0x13), "SGN"=>array(0xFF,0x14),
+            "SIN"=>array(0xFF,0x15), "SPACE$"=>array(0xFF,0x16), "SQ"=>array(0xFF,0x17),
+            "SQR"=>array(0xFF,0x18), "STR$"=>array(0xFF,0x19), "TAN"=>array(0xFF,0x1A),
+            "UNT"=>array(0xFF,0x1B), "UPPER$"=>array(0xFF,0x1C), "VAL"=>array(0xFF,0x1D),
+            "EOF"=>array(0xFF,0x40), "ERR"=>array(0xFF,0x41), "HIMEM"=>array(0xFF,0x42),
+            "INKEY$"=>array(0xFF,0x43), "PI"=>array(0xFF,0x44), "RND"=>array(0xFF,0x45),
+            "TIME"=>array(0xFF,0x46), "XPOS"=>array(0xFF,0x47), "YPOS"=>array(0xFF,0x48),
+            "BIN$"=>array(0xFF,0x71), "DEC$"=>array(0xFF,0x72), "HEX$"=>array(0xFF,0x73),
+            "INSTR"=>array(0xFF,0x74),
+            "LEFT$"=>array(0xFF,0x75), "MAX"=>array(0xFF,0x76), "MIN"=>array(0xFF,0x77),
+            "POS"=>array(0xFF,0x78), "RIGHT$"=>array(0xFF,0x79), "ROUND"=>array(0xFF,0x7A),
+            "STRING$"=>array(0xFF,0x7B), "TEST"=>array(0xFF,0x7C), "TESTR"=>array(0xFF,0x7D),
+            "VPOS"=>array(0xFF,0x7F)
+        );
+    }
+    $tokens = $base;
+    if($basicVersion === "1.1")
+    {
+        $tokens["FILL"] = 0xDD;
+        $tokens["GRAPHICS"] = 0xDE;
+        $tokens["MASK"] = 0xDF;
+        $tokens["FRAME"] = 0xE0;
+        $tokens["CURSOR"] = 0xE1;
+        $tokens["DERR"] = array(0xFF,0x49);
+        $tokens["COPYCHR$"] = array(0xFF,0x7E);
+    }
+    return $tokens;
+}
+
+function cpcAppendNumber($number)
+{
+    if($number >= 0 && $number <= 10)
+        return chr(0x0E + $number);
+    if($number >= 0 && $number <= 255)
+        return "\x19".chr($number);
+    if($number >= -32768 && $number <= 65535)
+        return "\x1A".pack("v", $number & 0xFFFF);
+    return null;
+}
+
+function cpcAppendFloat($number)
+{
+    $value = abs((float)$number);
+    if(!is_finite($value))
+        return null;
+    if($value == 0.0)
+        return "\x1F\x00\x00\x00\x00\x00";
+    $exponent = 0;
+    while($value >= 1.0)
+    {
+        $value /= 2.0;
+        $exponent++;
+    }
+    while($value < 0.5)
+    {
+        $value *= 2.0;
+        $exponent--;
+    }
+    $storedExponent = $exponent + 128;
+    if($storedExponent < 1 || $storedExponent > 255)
+        return null;
+    $mantissa = (int)round($value * 4294967296.0);
+    if($mantissa >= 4294967296)
+    {
+        $mantissa = 0x80000000;
+        $storedExponent++;
+    }
+    if($storedExponent > 255)
+        return null;
+    $mantissa &= 0x7FFFFFFF;
+    $bytes = pack("V", $mantissa);
+    if($number < 0)
+        $bytes[3] = chr(ord($bytes[3]) | 0x80);
+    return "\x1F".$bytes.chr($storedExponent);
+}
+
+function cpcTokenizeLine($source, $basicVersion, $lineNumber)
+{
+    $tokens = cpcBasicKeywords($basicVersion);
+    $keywords = array_keys($tokens);
+    usort($keywords, function($left, $right) {
+        return strlen($right) <=> strlen($left);
+    });
+
+    $output = "";
+    $length = strlen($source);
+    $position = 0;
+    $state = "code";
+    $expectLineReference = false;
+    $lineReferenceList = false;
+    while($position < $length)
+    {
+        $character = $source[$position];
+        $byte = ord($character);
+        if($byte > 0x7F)
+            Error("CPC BASIC line ".$lineNumber." contains a non-ASCII character. Use 7-bit ASCII source.");
+
+        if($state === "string" || $state === "literal")
+        {
+            if($state === "literal" && $character === ':')
+            {
+                $output .= "\x01";
+                $state = "code";
+                $expectLineReference = false;
+                $lineReferenceList = false;
+            }
+            else
+                $output .= $character;
+            $position++;
+            if($state === "string" && $character === '"')
+                $state = "code";
+            continue;
+        }
+        if($character === '"')
+        {
+            $output .= $character;
+            $position++;
+            $state = "string";
+            $expectLineReference = false;
+            continue;
+        }
+
+        if(ctype_digit($character) || ($character === '&' && $position + 1 < $length))
+        {
+            $start = $position;
+            $isFloat = false;
+            if($character === '&')
+            {
+                $position++;
+                $base = 16;
+                if(strtoupper($source[$position]) === 'X')
+                {
+                    $base = 2;
+                    $position++;
+                }
+                elseif(strtoupper($source[$position]) === 'H')
+                    $position++;
+                $digitsStart = $position;
+                while($position < $length && ($base === 2
+                    ? ($source[$position] === '0' || $source[$position] === '1')
+                    : ctype_xdigit($source[$position])))
+                    $position++;
+                if($position === $digitsStart)
+                    Error("CPC BASIC line ".$lineNumber." has an invalid hexadecimal or binary number.");
+                $number = intval(substr($source, $digitsStart, $position - $digitsStart), $base);
+            }
+            else
+            {
+                while($position < $length && ctype_digit($source[$position]))
+                    $position++;
+                $isFloat = false;
+                if($position < $length && $source[$position] === '.'
+                    && $position + 1 < $length && ctype_digit($source[$position + 1]))
+                {
+                    $isFloat = true;
+                    $position++;
+                    while($position < $length && ctype_digit($source[$position]))
+                        $position++;
+                }
+                if($position < $length && ($source[$position] === 'E' || $source[$position] === 'e'))
+                {
+                    $isFloat = true;
+                    $position++;
+                    if($position < $length && ($source[$position] === '+' || $source[$position] === '-'))
+                        $position++;
+                    $exponentStart = $position;
+                    while($position < $length && ctype_digit($source[$position]))
+                        $position++;
+                    if($position === $exponentStart)
+                        Error("CPC BASIC line ".$lineNumber." has an invalid numeric exponent.");
+                }
+                $literal = substr($source, $start, $position - $start);
+                $isFloat = $isFloat || strpos($literal, '.') !== false;
+                $number = $isFloat ? (float)$literal : (int)$literal;
+            }
+            if($expectLineReference)
+            {
+                if(!$isFloat && $number >= 0 && $number <= 65535)
+                {
+                    $output .= "\x1E".pack("v", $number);
+                    $lineReferenceList = true;
+                }
+                else
+                    Error("CPC BASIC line ".$lineNumber." has an invalid line-number reference.");
+            }
+            else
+            {
+                $encoded = $isFloat ? cpcAppendFloat($number) : cpcAppendNumber($number);
+                if($encoded === null)
+                    Error("CPC BASIC line ".$lineNumber." contains a number outside the supported range.");
+                $output .= $encoded;
+            }
+            $expectLineReference = false;
+            continue;
+        }
+
+        if($character === ':')
+        {
+            $output .= chr(0x01);
+            $position++;
+            $expectLineReference = false;
+            $lineReferenceList = false;
+            continue;
+        }
+        if($character === "'")
+        {
+            $output .= "\xC0";
+            $position++;
+            $state = "literal";
+            $expectLineReference = false;
+            $lineReferenceList = false;
+            continue;
+        }
+        if($character === '>')
+        {
+            if($position + 1 < $length && $source[$position + 1] === '=')
+            {
+                $output .= "\xF0";
+                $position += 2;
+            }
+            else
+            {
+                $output .= "\xEE";
+                $position++;
+            }
+            $expectLineReference = false;
+            continue;
+        }
+        if($character === '<')
+        {
+            if($position + 1 < $length && $source[$position + 1] === '>')
+            {
+                $output .= "\xF2";
+                $position += 2;
+            }
+            elseif($position + 1 < $length && $source[$position + 1] === '=')
+            {
+                $output .= "\xF3";
+                $position += 2;
+            }
+            else
+            {
+                $output .= "\xF1";
+                $position++;
+            }
+            $expectLineReference = false;
+            continue;
+        }
+        if($character === '=')
+        {
+            if($position + 1 < $length && $source[$position + 1] === '>')
+            {
+                $output .= "\xF0";
+                $position += 2;
+            }
+            elseif($position + 1 < $length && $source[$position + 1] === '<')
+            {
+                $output .= "\xF3";
+                $position += 2;
+            }
+            else
+            {
+                $output .= "\xEF";
+                $position++;
+            }
+            $expectLineReference = false;
+            continue;
+        }
+        $operatorTokens = array("+"=>0xF4, "-"=>0xF5, "*"=>0xF6, "/"=>0xF7, "^"=>0xF8, "\\"=>0xF9);
+        if(isset($operatorTokens[$character]))
+        {
+            $output .= chr($operatorTokens[$character]);
+            $position++;
+            $expectLineReference = false;
+            continue;
+        }
+
+        if(ctype_alpha($character) || $character === '_')
+        {
+            $matched = null;
+            foreach($keywords as $keyword)
+            {
+                $keywordLength = strlen($keyword);
+                if($position + $keywordLength > $length
+                    || strncasecmp(substr($source, $position, $keywordLength), $keyword, $keywordLength) !== 0)
+                    continue;
+                $previous = $position > 0 ? $source[$position - 1] : '';
+                $next = $position + $keywordLength < $length ? $source[$position + $keywordLength] : '';
+                if($keyword !== "'" && $previous !== '' && preg_match('/[A-Za-z0-9_]/', $previous))
+                    continue;
+                if(preg_match('/^[A-Za-z0-9_]/', $next))
+                    continue;
+                if(strpos($keyword, ' ') !== false
+                    && preg_match('/^ON (BREAK|SQ)$/', $keyword)
+                    && !preg_match('/^ON\s+(BREAK|SQ)\b/i', substr($source, $position)))
+                    continue;
+                if($keyword === "ON ERROR GOTO"
+                    && !preg_match('/^ON\s+ERROR\s+GO ?TO\b/i', substr($source, $position)))
+                    continue;
+                $matched = $keyword;
+                break;
+            }
+            if($matched !== null)
+            {
+                $encoded = $tokens[$matched];
+                $output .= is_array($encoded) ? implode('', array_map('chr', $encoded)) : chr($encoded);
+                $position += strlen($matched);
+                if(strpos($matched, ' ') !== false)
+                    while($position < $length && ctype_space($source[$position]))
+                        $position++;
+
+                if($matched === "REM" || $matched === "'")
+                    $state = "literal";
+                elseif($matched === "DATA")
+                    $state = "literal";
+                $expectLineReference = in_array($matched, array("GOTO", "GOSUB", "RESTORE", "THEN", "ELSE"), true)
+                    || $matched === "ON ERROR GOTO" || $matched === "ON ERROR GO TO";
+                $lineReferenceList = in_array($matched, array("GOTO", "GOSUB"), true);
+                continue;
+            }
+            if($basicVersion === "1.0")
+            {
+                foreach(array("COPYCHR$", "GRAPHICS", "CURSOR", "FILL", "FRAME", "MASK", "DERR") as $newKeyword)
+                {
+                    $newLength = strlen($newKeyword);
+                    if(strncasecmp(substr($source, $position, $newLength), $newKeyword, $newLength) === 0)
+                        Error("CPC BASIC 1.0 on the CPC 464 does not support ".$newKeyword.".");
+                }
+            }
+        }
+
+        if($lineReferenceList && $character === ',')
+            $expectLineReference = true;
+        elseif(!ctype_space($character) && $character !== ',')
+        {
+            $expectLineReference = false;
+            $lineReferenceList = false;
+        }
+        $output .= $character;
+        $position++;
+    }
+    return $output;
+}
+
+function cpcEncodeProgram($basicLines, $profile)
+{
+    $program = "";
+    $previousLine = 0;
+    foreach($basicLines as $index => $line)
+    {
+        if(!preg_match('/^\s*(\d+)\s*(.*)$/', $line, $match))
+            Error("CPC BASIC source line ".($index + 1)." must start with a line number.");
+        $lineNumber = (int)$match[1];
+        if($lineNumber < 1 || $lineNumber > 65535)
+            Error("CPC BASIC line numbers must be from 1 to 65535.");
+        if($lineNumber <= $previousLine)
+            Error("CPC BASIC line ".$lineNumber." must be greater than the previous line number.");
+        if(strlen($match[2]) > 255)
+            Error("CPC BASIC line ".$lineNumber." exceeds the 255-character input limit.");
+        $content = cpcTokenizeLine($match[2], $profile["basic"], $lineNumber);
+        $lineData = pack("v", $lineNumber).$content."\0";
+        $lineLength = strlen($lineData) + 2;
+        if($lineLength > 65535)
+            Error("CPC BASIC line ".$lineNumber." is too long for the native file format.");
+        $program .= pack("v", $lineLength).$lineData;
+        $previousLine = $lineNumber;
+    }
+    $program .= "\0\0";
+    if(strlen($program) > 49152)
+        Error("CPC BASIC program exceeds the supported 48 KB size limit.");
+    return $program;
+}
+
+function cpcAmsdosFilename($filename)
+{
+    $base = strtoupper(pathinfo($filename, PATHINFO_FILENAME));
+    $base = preg_replace('/[^A-Z0-9_!#$%&\'()@^{}~-]/', '_', $base);
+    return str_pad(substr($base, 0, 8), 8, ' ');
+}
+
+function cpcBuildAmsdosHeader($program, $filename)
+{
+    $length = strlen($program);
+    if($length > 65535)
+        Error("CPC BASIC program is too large for an AMSDOS file header.");
+    $header = str_repeat("\0", 128);
+    $header[0] = "\0";
+    $header = substr_replace($header, cpcAmsdosFilename($filename), 1, 8);
+    $header = substr_replace($header, "BAS", 9, 3);
+    $header[18] = "\0"; // File type 0 is BASIC.
+    $header = substr_replace($header, pack("v", $length), 19, 2);
+    $header = substr_replace($header, pack("v", 0x0170), 21, 2);
+    $header[23] = "\xFF";
+    $header = substr_replace($header, pack("v", $length), 24, 2);
+    $header = substr_replace($header, pack("v", 0), 26, 2);
+    $header = substr_replace($header, substr(pack("V", $length), 0, 3), 64, 3);
+    $checksum = 0;
+    for($i = 0; $i < 67; $i++)
+        $checksum = ($checksum + ord($header[$i])) & 0xFFFF;
+    $header = substr_replace($header, pack("v", $checksum), 67, 2);
+    return $header;
+}
+
+function writeCpcOutputs($basicLines, &$parseOptions)
+{
+    if(count($parseOptions->varSpecs) > 0)
+        Error("#!basic-vars:, #!basic-dim: and #!basic-array: are not supported for CPC BASIC output.");
+    if($parseOptions->outputPlus3DOSFileMode || $parseOptions->outputTZX || $parseOptions->outputWav || $parseOptions->outputD64)
+        Error("CPC BASIC output supports an AMSDOS .BAS file, or a headerless tokenized program with -r.");
+    if($parseOptions->parseREM)
+        Error("The -f option is not available for CPC BASIC output; REM text is preserved literally.");
+    if($parseOptions->commodoreSwapCase)
+        Error("The -cs option is only available for Commodore output.");
+    if($parseOptions->diskName !== null)
+        Error("The -dn option is only available for C64 disk images.");
+    if($parseOptions->autostartLine != 0x8000)
+        Warning("Auto-start has no effect on CPC BASIC; use RUN after loading the program.");
+
+    $profile = cpcMachineProfile($parseOptions->machineType);
+    if($parseOptions->verboseMode)
+        echo "Using ".$profile["name"]." Locomotive BASIC ".$profile["basic"].PHP_EOL;
+    $program = cpcEncodeProgram($basicLines, $profile);
+    $filename = changeExtension($parseOptions->outputFilename, "bas");
+    $output = $parseOptions->outputRawFileMode ? $program : cpcBuildAmsdosHeader($program, $filename).$program;
+    if(file_put_contents($filename, $output) === false)
+        Error("Unable to write ".$filename);
+    $parseOptions->outputFilename = $filename;
+    $parseOptions->outputFiles = array($filename);
+    echo "Done: wrote ".$filename.".".PHP_EOL;
+}
