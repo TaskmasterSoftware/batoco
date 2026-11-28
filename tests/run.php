@@ -66,6 +66,130 @@ $checkFileHash = function ($filename, $expectedHash) use ($work, $check) {
     return $contents;
 };
 
+$checkD64Bam = function ($disk, $label) use ($check) {
+    $errors = array();
+    $sectorsInTrack = function ($track) {
+        if ($track <= 17) return 21;
+        if ($track <= 24) return 19;
+        if ($track <= 30) return 18;
+        return 17;
+    };
+    $sectorOffset = function ($track, $sector) use ($sectorsInTrack) {
+        $precedingSectors = 0;
+        for ($currentTrack = 1; $currentTrack < $track; $currentTrack++) {
+            $precedingSectors += $sectorsInTrack($currentTrack);
+        }
+        return ($precedingSectors + $sector) * 256;
+    };
+    $expectedSize = 174848;
+    if (strlen($disk) !== $expectedSize) {
+        $check(false, $label . ' BAM check requires a standard 35-track D64 image');
+        return;
+    }
+
+    $bamOffset = $sectorOffset(18, 0);
+    $directoryOffset = $sectorOffset(18, 1);
+    if (ord($disk[$bamOffset]) !== 18 || ord($disk[$bamOffset + 1]) !== 1 || ord($disk[$bamOffset + 2]) !== 0x41) {
+        $errors[] = 'invalid BAM header or DOS marker';
+    }
+
+    $allocated = array();
+    $markAllocated = function ($track, $sector, $description) use (&$allocated, &$errors) {
+        $key = $track . ':' . $sector;
+        if (isset($allocated[$key])) {
+            $errors[] = $description . ' overlaps another allocated sector';
+        }
+        $allocated[$key] = true;
+    };
+    $markAllocated(18, 0, 'BAM sector');
+    $markAllocated(18, 1, 'directory sector');
+
+    $fileCount = 0;
+    for ($entryOffset = $directoryOffset; $entryOffset + 32 <= $directoryOffset + 256; $entryOffset += 32) {
+        $entryType = ord($disk[$entryOffset + 2]);
+        if ($entryType === 0) {
+            continue;
+        }
+        if (($entryType & 0x07) !== 2) {
+            $errors[] = 'directory contains a non-PRG entry';
+            continue;
+        }
+        $fileCount++;
+        $track = ord($disk[$entryOffset + 3]);
+        $sector = ord($disk[$entryOffset + 4]);
+        $seen = array();
+        $chainLength = 0;
+        while ($track !== 0) {
+            if ($track < 1 || $track > 35 || $sector >= $sectorsInTrack($track)) {
+                $errors[] = 'file chain points outside the disk';
+                break;
+            }
+            $key = $track . ':' . $sector;
+            if (isset($seen[$key])) {
+                $errors[] = 'file chain contains a cycle';
+                break;
+            }
+            $seen[$key] = true;
+            $markAllocated($track, $sector, 'file chain');
+            $chainLength++;
+            $offset = $sectorOffset($track, $sector);
+            $nextTrack = ord($disk[$offset]);
+            $nextSector = ord($disk[$offset + 1]);
+            if ($nextTrack !== 0 && ($nextTrack > 35 || $nextSector >= $sectorsInTrack($nextTrack))) {
+                $errors[] = 'file chain link points outside the disk';
+                break;
+            }
+            $track = $nextTrack;
+            $sector = $nextSector;
+            if ($chainLength > 683) {
+                $errors[] = 'file chain exceeds the disk capacity';
+                break;
+            }
+        }
+        $recordedBlocks = unpack('vvalue', substr($disk, $entryOffset + 30, 2));
+        if ($recordedBlocks['value'] !== $chainLength) {
+            $errors[] = 'directory block count does not match the file chain';
+        }
+    }
+    if ($fileCount !== 1) {
+        $errors[] = 'expected exactly one PRG directory entry';
+    }
+
+    for ($track = 1; $track <= 35; $track++) {
+        $sectors = $sectorsInTrack($track);
+        $bamEntry = $bamOffset + 4 * $track;
+        $recordedFree = ord($disk[$bamEntry]);
+        $actualFree = 0;
+        $expectedFree = 0;
+        for ($sector = 0; $sector < 24; $sector++) {
+            $byte = ord($disk[$bamEntry + 1 + intdiv($sector, 8)]);
+            $isMarkedFree = (($byte >> ($sector % 8)) & 1) === 1;
+            $shouldBeFree = $sector < $sectors && !isset($allocated[$track . ':' . $sector]);
+            if ($sector < $sectors) {
+                if ($shouldBeFree) {
+                    $expectedFree++;
+                }
+                if ($isMarkedFree) {
+                    $actualFree++;
+                }
+            }
+            if ($isMarkedFree !== $shouldBeFree) {
+                $errors[] = 'track ' . $track . ' sector ' . $sector . ' has an incorrect BAM bit';
+                break;
+            }
+        }
+        if ($recordedFree !== $expectedFree || $recordedFree !== $actualFree) {
+            $errors[] = 'track ' . $track . ' free-sector count does not match its bitmap';
+        }
+    }
+
+    $check(
+        count($errors) === 0,
+        $label . ' BAM marks every file, directory and BAM sector unavailable and matches all per-track free counts and bits'
+            . (count($errors) === 0 ? '' : ' (' . implode('; ', array_slice(array_unique($errors), 0, 5)) . ')')
+    );
+};
+
 $readUef = function ($filename) use ($work) {
     $path = $work . DIRECTORY_SEPARATOR . $filename;
     if (!is_file($path)) {
@@ -641,6 +765,7 @@ try {
     $check($result['status'] === 0, 'C64 D64 conversion succeeds');
     $disk = $checkFileHash('disk.d64', '0a4392033034e70ed7748b1f75cb64525232bd46e58d5e794d2f1b5af64ef0bb');
     if ($disk !== '') {
+        $checkD64Bam($disk, 'D64');
         $bamOffset = 91392;
         $directoryOffset = 91648;
         $programOffset = 86016;
@@ -666,6 +791,7 @@ try {
     $multiSectorDiskPath = $work . DIRECTORY_SEPARATOR . 'multi-sector.d64';
     $multiSectorDisk = is_file($multiSectorDiskPath) ? file_get_contents($multiSectorDiskPath) : '';
     $check(strlen($multiSectorDisk) === 174848, 'multi-sector D64 has the standard 35-track size');
+    $checkD64Bam($multiSectorDisk, 'Multi-sector D64');
     if ($multiSectorDisk !== '' && $multiSectorPrg !== '') {
         $d64SectorsInTrack = function ($track) {
             if ($track <= 17) return 21;
