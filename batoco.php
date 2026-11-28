@@ -173,9 +173,9 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum or BBC tape filename (up to 10 characters).\n";
+    echo "        -n      set Spectrum/BBC tape filename (up to 10 characters); MSX uses 6.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
@@ -429,6 +429,7 @@ function webFinish($parseOptions)
 
 require_once __DIR__.DIRECTORY_SEPARATOR."bbc-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."msx-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -437,6 +438,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
 define("DEFAULT_OUTPUT_COMMODORE", "out.prg");
 define("DEFAULT_OUTPUT_BBC", "out.bbc");
 define("DEFAULT_OUTPUT_CPC", "out.bas");
+define("DEFAULT_OUTPUT_MSX", "out.bas");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 
@@ -473,6 +475,9 @@ function normalizeMachineType($machineType)
         "MASTER128" => "BBCMASTER",
         "ACORNELECTRON" => "ELECTRON",
         "ELECTRON" => "ELECTRON",
+        "MSX" => "MSX1",
+        "MSX1" => "MSX1",
+        "MSX2" => "MSX2",
         "464" => "CPC464",
         "CPC464" => "CPC464",
         "664" => "CPC664",
@@ -2269,6 +2274,16 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_BBC;
             break;
 
+        case "MSX1" :
+        case "MSX2" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "MSX";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_MSX;
+            break;
+
         case "CPC464" :
         case "CPC664" :
         case "CPC6128" :
@@ -2293,8 +2308,8 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->outputFormat = "DOS";
             break;
 
-        default :
-            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128");
+            default :
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2");
         }
 }
 
@@ -2338,6 +2353,10 @@ function checkOutputFile(&$parseOptions)
             case "CPC464" :
             case "CPC664" :
             case "CPC6128" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
+                break;
+            case "MSX1" :
+            case "MSX2" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
                 break;
             default:
@@ -2386,8 +2405,12 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "BAS":
-                if(!isCpcMachine($parseOptions->machineType))
+                if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "CAS":
+                if(!isMsxMachine($parseOptions->machineType))
+                    Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -m MSX1 or MSX2 for a CAS cassette image.");
                 break;
             case "WAV":
                 if(!$parseOptions->outputWav)
@@ -4463,6 +4486,13 @@ if(count($parseOptions->varAliases) > 0)
 {
     foreach ($basicLines as $aliasKey => $aliasLine)
         $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
+}
+if(isMsxMachine($parseOptions->machineType))
+{
+    writeMsxOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
 }
 if(isBbcMachine($parseOptions->machineType))
 {

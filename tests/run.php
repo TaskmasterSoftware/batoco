@@ -279,6 +279,87 @@ try {
     $check($crc16('123456789') === 0x31C3, 'BBC cassette CRC matches the XMODEM check value');
     $input = $writeFixture('sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
 
+    $msxInput = $writeFixture('msx-sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
+    $msxExpected = "\xFF"
+        . pack('v', 0x800C) . pack('v', 10) . "\x91 \x22HI\x22\x00"
+        . pack('v', 0x8016) . pack('v', 20) . "\x89 \x0E\x0A\x00\x00"
+        . "\x00\x00";
+    foreach (array('MSX1' => '1.0', 'MSX2' => '2.0') as $machine => $version) {
+        $base = strtolower($machine) . '-sample';
+        $result = $run(array($msxInput, '-m', $machine, '-o', $base . '.bas'), $work);
+        $check($result['status'] === 0, $machine . ' BASIC ' . $version . ' creates both MSX outputs');
+        $basPath = $work . DIRECTORY_SEPARATOR . $base . '.bas';
+        $casPath = $work . DIRECTORY_SEPARATOR . $base . '.cas';
+        $bas = is_file($basPath) ? file_get_contents($basPath) : '';
+        $cas = is_file($casPath) ? file_get_contents($casPath) : '';
+        $check($bas === $msxExpected, $machine . ' writes linked tokenized BASIC lines and an end marker');
+        $sync = "\x1F\xA6\xDE\xBA\xCC\x13\x7D\x74";
+        $casName = strtoupper(substr($machine . '-sample', 0, 6));
+        $casHeader = $sync . str_repeat("\xD3", 10) . $casName;
+        $casHeader = str_pad($casHeader, 24, " ");
+        $check(
+            $cas !== ''
+                && substr($cas, 0, 32) === substr($casHeader, 0, 24) . $sync
+                && substr($cas, 32) === substr($msxExpected, 1) . str_repeat("\0", 7),
+            $machine . ' CAS has a BASIC file header, token stream, and seven-byte trailer'
+        );
+    }
+
+    $msxNumbers = $writeFixture(
+        'msx-numbers.bas',
+        "10 PRINT 9,10,255,256,1.5,&H2A,&O17\n20 IF A=1 THEN 30 ELSE 40\n"
+    );
+    $result = $run(array($msxNumbers, '-m', 'MSX1', '-o', 'msx-numbers.bas'), $work);
+    $msxNumberProgram = is_file($work . DIRECTORY_SEPARATOR . 'msx-numbers.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'msx-numbers.bas')
+        : '';
+    $check($result['status'] === 0, 'MSX BASIC tokenizes numeric constants and branch targets');
+    $check(
+        strpos($msxNumberProgram, "\x91 \x1A,\x0F\x0A,\x0F\xFF,\x1C\x00\x01,\x1D\x41\x15\x00\x00,\x0C\x2A\x00,\x0B\x0F\x00") !== false,
+        'MSX BASIC uses native small, integer, BCD, hexadecimal, and octal encodings'
+    );
+    $check(
+        strpos($msxNumberProgram, "\x8B A\xEF\x12 \xDA\x20\x0E\x1E\x00\x20\x3A\xA1\x20\x0E\x28\x00") !== false,
+        'MSX BASIC encodes THEN and ELSE line references'
+    );
+
+    $msx2Feature = $writeFixture('msx2-feature.bas', "10 COPY SCREEN\n");
+    $result = $run(array($msx2Feature, '-m', 'MSX2', '-o', 'msx2-feature-output.bas'), $work);
+    $check($result['status'] === 0, 'MSX2 BASIC accepts its COPY command');
+    $result = $run(array($msx2Feature, '-m', 'MSX1', '-o', 'msx1-invalid.bas'), $work);
+    $check($result['status'] === 2, 'MSX1 BASIC rejects MSX2-only commands');
+    $check(
+        strpos($result['output'], 'MSX2-only') !== false,
+        'MSX1 rejection explains that the BASIC feature needs MSX2'
+    );
+    $check(
+        !file_exists($work . DIRECTORY_SEPARATOR . 'msx1-invalid.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'msx1-invalid.cas'),
+        'MSX1 rejection writes neither output file'
+    );
+
+    $result = $run(array($msxInput, '-m', 'MSX', '-n', 'LONGNAME', '-o', 'msx-custom.cas'), $work);
+    $customMsxCas = is_file($work . DIRECTORY_SEPARATOR . 'msx-custom.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'msx-custom.cas')
+        : '';
+    $check($result['status'] === 0, 'MSX shorthand and custom tape names are accepted');
+    $check(
+        $customMsxCas !== ''
+            && substr($customMsxCas, 18, 6) === 'LONGNA'
+            && is_file($work . DIRECTORY_SEPARATOR . 'msx-custom.bas'),
+        'MSX tape names are limited to six characters and both files share a basename'
+    );
+
+    foreach (array(array('-r'), array('-3'), array('-z'), array('-w'), array('-f')) as $options) {
+        $result = $run(array_merge(array($msxInput, '-m', 'MSX1', '-o', 'invalid-msx.bas'), $options), $work);
+        $check(
+            $result['status'] === 2
+                && !file_exists($work . DIRECTORY_SEPARATOR . 'invalid-msx.bas')
+                && !file_exists($work . DIRECTORY_SEPARATOR . 'invalid-msx.cas'),
+            'Unsupported MSX output options fail without writing files: ' . implode(' ', $options)
+        );
+    }
+
     $result = $run(array($input, '-m', 'SPECTRUM', '-o', 'spectrum.tap'), $work);
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
     $checkFileHash('spectrum.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
@@ -885,7 +966,8 @@ try {
 
     if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -953,6 +1035,19 @@ try {
         'web mode reports both BBC output files'
     );
     $check(is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.bbc') && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.uef'), 'web mode writes both BBC output formats');
+
+    $response = $httpGet('input=sample.bas&m=MSX2&o=web-msx.cas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-msx.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-msx.cas') !== false,
+        'web mode accepts MSX2 and reports both generated files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-msx.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-msx.cas'),
+        'web mode writes both MSX output formats'
+    );
 
     $response = $httpGet('input=sample.bas&m=CPC6128&o=web-cpc.bas');
     $check($response['status'] === 200, 'web mode accepts a CPC 6128 profile');
