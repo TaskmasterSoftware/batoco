@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Load and run a generated Atom UEF in the headless jsbeeb emulator."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,50 @@ WORK = ROOT / "generated-artifacts" / "atom-emulator"
 MCP_VERSION = "4.7.0"
 JSBEEB_VERSION = "2.28.1"
 TAPE_NAME = "ATOM-DEMO"
-EXPECTED_OUTPUT = "ATOM MULTI-BLOCK PASS"
+EXPECTED_OUTPUT = "ATOM NEAR LIMIT PASS"
+LOAD_ADDRESS = 0x2900
+SCREEN_MEMORY_ADDRESS = 0x8000
+MAX_PROGRAM_SIZE = SCREEN_MEMORY_ADDRESS - LOAD_ADDRESS
+FILLER_LINE_COUNT = 200
+
+
+def atom_basic_source(target_size):
+    """Build an Atom BASIC program with an exact encoded memory-image size."""
+    final_body = f'PRINT "{EXPECTED_OUTPUT}"'
+    end_body = "END"
+    filler_bytes = (
+        target_size
+        - 3 * (FILLER_LINE_COUNT + 2)
+        - 2
+        - len(final_body)
+        - len(end_body)
+    )
+    if filler_bytes < FILLER_LINE_COUNT * len("REM "):
+        raise ValueError("Target image is too small for the filler program.")
+
+    base_length, extra_bytes = divmod(filler_bytes, FILLER_LINE_COUNT)
+    source_lines = []
+    encoded_program = bytearray()
+    for index in range(FILLER_LINE_COUNT):
+        line_number = (index + 1) * 10
+        body_length = base_length + (index < extra_bytes)
+        body = "REM " + "X" * (body_length - len("REM "))
+        source_lines.append(f"{line_number} {body}")
+        encoded_program.extend(b"\r" + line_number.to_bytes(2, "big") + body.encode("ascii"))
+
+    final_line_number = (FILLER_LINE_COUNT + 1) * 10
+    source_lines.append(f"{final_line_number} {final_body}")
+    encoded_program.extend(b"\r" + final_line_number.to_bytes(2, "big") + final_body.encode("ascii"))
+    end_line_number = (FILLER_LINE_COUNT + 2) * 10
+    source_lines.append(f"{end_line_number} {end_body}")
+    encoded_program.extend(b"\r" + end_line_number.to_bytes(2, "big") + end_body.encode("ascii"))
+    encoded_program.extend(b"\r\xff")
+
+    if len(encoded_program) != target_size:
+        raise AssertionError(
+            f"Generated {len(encoded_program)} encoded bytes instead of {target_size}."
+        )
+    return "\n".join(source_lines) + "\n", bytes(encoded_program)
 
 
 class Emulator:
@@ -137,19 +181,22 @@ def tool_text(value):
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
-    source = WORK / "atom-multi-block.bas"
-    output = WORK / "atom-multi-block.bin"
-    tape = WORK / "atom-multi-block.uef"
-    transcript = WORK / "multi-block-emulator-transcript.txt"
-    basic_lines = [
-        f'{line_number} REM 012345678901234567890123456789'
-        for line_number in range(10, 190, 10)
-    ]
-    basic_lines.append(f'190 PRINT "{EXPECTED_OUTPUT}"')
-    basic_lines.append("200 END")
-    source.write_text("\n".join(basic_lines) + "\n", encoding="ascii")
+    source = WORK / "atom-near-limit.bas"
+    output = WORK / "atom-near-limit.bin"
+    tape = WORK / "atom-near-limit.uef"
+    overflow_source = WORK / "atom-over-limit.bas"
+    overflow_output = WORK / "atom-over-limit.bin"
+    overflow_tape = WORK / "atom-over-limit.uef"
+    transcript = WORK / "near-limit-emulator-transcript.txt"
+    source_text, expected_program = atom_basic_source(MAX_PROGRAM_SIZE)
+    source.write_text(source_text, encoding="ascii")
     output.unlink(missing_ok=True)
     tape.unlink(missing_ok=True)
+    overflow_source.write_text(
+        atom_basic_source(MAX_PROGRAM_SIZE + 1)[0], encoding="ascii"
+    )
+    overflow_output.unlink(missing_ok=True)
+    overflow_tape.unlink(missing_ok=True)
 
     conversion = subprocess.run(
         [
@@ -170,16 +217,44 @@ def main():
     )
     if conversion.returncode or not output.is_file() or not tape.is_file():
         raise RuntimeError(
-            "Could not generate the Atom test program:\n"
+            "Could not generate the maximum-size Atom test program:\n"
             + conversion.stdout
             + conversion.stderr
         )
     program = output.read_bytes()
-    block_count = (len(program) + 255) // 256
-    if block_count < 2:
+    if program != expected_program or len(program) != MAX_PROGRAM_SIZE:
         raise RuntimeError(
-            f"Generated Atom memory image is only {len(program)} bytes; "
-            "the emulator check requires at least two cassette blocks."
+            f"Expected the exact {MAX_PROGRAM_SIZE}-byte memory image; "
+            f"converter wrote {len(program)} bytes."
+        )
+    block_count = (len(program) + 255) // 256
+    overflow_conversion = subprocess.run(
+        [
+            "php",
+            str(ROOT / "batoco.php"),
+            str(overflow_source),
+            "-m",
+            "ATOM",
+            "-n",
+            TAPE_NAME,
+            "-o",
+            str(overflow_output),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    overflow_message = overflow_conversion.stdout + overflow_conversion.stderr
+    if (
+        overflow_conversion.returncode != 2
+        or "too large to fit below the screen memory at $8000" not in overflow_message
+        or overflow_output.exists()
+        or overflow_tape.exists()
+    ):
+        raise RuntimeError(
+            "The one-byte-over-limit Atom program was not rejected cleanly:\n"
+            + overflow_message
         )
 
     emulator = Emulator()
@@ -188,7 +263,10 @@ def main():
         f"jsbeeb-mcp {MCP_VERSION}; jsbeeb {JSBEEB_VERSION}",
         "Machine profile: Atom-Tape",
         f"Generated UEF: {tape.name}",
+        f"Memory range: ${LOAD_ADDRESS:04X}-${LOAD_ADDRESS + MAX_PROGRAM_SIZE - 1:04X} "
+        f"({MAX_PROGRAM_SIZE} bytes; screen memory begins at ${SCREEN_MEMORY_ADDRESS:04X})",
         f"Generated memory image: {len(program)} bytes across {block_count} cassette blocks",
+        "Overflow check: a 22,273-byte image was rejected with no .bin or .uef outputs",
     ]
     try:
         emulator.start()
@@ -219,7 +297,9 @@ def main():
         emulator.tool("load_tape", {"session_id": session_id, "image_path": str(tape)})
         emulator.tool("type_input", {"session_id": session_id, "text": "A"})
         emulator.tool(
-            "run_until_prompt", {"session_id": session_id, "timeout_secs": 60}
+            "run_until_prompt",
+            {"session_id": session_id, "timeout_secs": 1400},
+            timeout=1430,
         )
 
         loaded_memory = bytearray()
@@ -230,7 +310,7 @@ def main():
                 "read_memory",
                 {
                     "session_id": session_id,
-                    "address": 0x2900 + offset,
+                    "address": LOAD_ADDRESS + offset,
                     "length": memory_length,
                 },
             )
@@ -239,12 +319,12 @@ def main():
         if bytes(loaded_memory) != program:
             raise RuntimeError(
                 f"The Atom ROM did not load the complete {len(program)}-byte "
-                f"memory image at $2900:\n"
+                f"memory image at ${LOAD_ADDRESS:04X}:\n"
                 + "\n".join(memory_dumps)
             )
         evidence.append(
-            f"Loaded memory at $2900 in {len(memory_dumps)} reads:\n"
-            + "\n".join(memory_dumps)
+            f"Complete image loaded at ${LOAD_ADDRESS:04X} in {len(memory_dumps)} "
+            f"reads; SHA-256: {hashlib.sha256(loaded_memory).hexdigest()}"
         )
 
         emulator.tool("type_input", {"session_id": session_id, "text": "RUN"})
@@ -266,7 +346,10 @@ def main():
         emulator.close()
 
     transcript.write_text("\n\n".join(evidence) + "\n", encoding="utf-8")
-    print(f'PASS: Atom UEF loaded at $2900 and RUN printed "{EXPECTED_OUTPUT}".')
+    print(
+        f"PASS: Atom-Tape loaded and ran all {MAX_PROGRAM_SIZE} bytes below "
+        f"${SCREEN_MEMORY_ADDRESS:04X}; the 22,273-byte image was rejected."
+    )
     print(f"Transcript: {transcript.relative_to(ROOT)}")
 
 

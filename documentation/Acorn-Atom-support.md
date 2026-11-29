@@ -47,11 +47,17 @@ not added to this repository.
 
 The test boots the `Atom-Tape` profile, enters `LOAD "ATOM-DEMO"`, inserts the
 UEF only after the Atom displays `PLAY TAPE`, then runs the loaded program. It
-checks that the exact generated memory image reached `$2900` and that `RUN`
-prints `ATOM UEF PASS` before returning to the BASIC prompt. Load ordering is
-important because the Atom tape starts playing as soon as it is inserted.
+loads the maximum 22,272-byte image at `$2900` through `$7FFF`, compares every
+byte against the generated image, and confirms that `RUN` prints
+`ATOM NEAR LIMIT PASS`. A 22,273-byte program must be rejected without `.bin`
+or `.uef` output files. The generated program ends with `END` so the emulator
+check verifies a clean return to BASIC. Load ordering is important because the
+Atom tape starts playing as soon as it is inserted.
 Generated files and the emulator transcript are kept under
 `generated-artifacts/atom-emulator/`.
 
-Verified with the original jsbeeb Atom ROM profile: `Atom UEF PASS` appeared
-after loading the generated UEF and entering `RUN`.
+The tested memory range is the converter's full supported address space below
+screen memory at `$8000`. Actual RAM fitted to a physical Atom can vary.
+Verification with jsbeeb 2.28.1 confirmed the 87-block image matched all 22,272
+bytes in Atom-Tape and printed the marker before returning to BASIC. The
+22,273-byte case was rejected without either output file.

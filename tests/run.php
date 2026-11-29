@@ -1277,17 +1277,71 @@ try {
         );
     }
 
+    $atomLimitSize = 0x8000 - 0x2900;
+    $atomLimitFillerCount = 200;
+    $atomLimitFinalBody = 'PRINT "ATOM NEAR LIMIT PASS"';
+    $atomLimitEndBody = 'END';
+    $atomLimitFillerBytes = $atomLimitSize - 3 * ($atomLimitFillerCount + 2) - 2
+        - strlen($atomLimitFinalBody) - strlen($atomLimitEndBody);
+    $atomLimitBaseBodyLength = intdiv($atomLimitFillerBytes, $atomLimitFillerCount);
+    $atomLimitExtraBodyBytes = $atomLimitFillerBytes % $atomLimitFillerCount;
+    $atomLimitSource = '';
+    $atomLimitExpected = '';
+    for($atomLimitIndex = 0; $atomLimitIndex < $atomLimitFillerCount; $atomLimitIndex++) {
+        $lineNumber = ($atomLimitIndex + 1) * 10;
+        $bodyLength = $atomLimitBaseBodyLength
+            + ($atomLimitIndex < $atomLimitExtraBodyBytes ? 1 : 0);
+        $body = 'REM '.str_repeat('X', $bodyLength - 4);
+        $atomLimitSource .= $lineNumber.' '.$body."\n";
+        $atomLimitExpected .= "\x0D".pack('n', $lineNumber).$body;
+    }
+    $atomLimitFinalLine = ($atomLimitFillerCount + 1) * 10;
+    $atomLimitSource .= $atomLimitFinalLine.' '.$atomLimitFinalBody."\n";
+    $atomLimitExpected .= "\x0D".pack('n', $atomLimitFinalLine).$atomLimitFinalBody;
+    $atomLimitEndLine = ($atomLimitFillerCount + 2) * 10;
+    $atomLimitSource .= $atomLimitEndLine.' '.$atomLimitEndBody."\n";
+    $atomLimitExpected .= "\x0D".pack('n', $atomLimitEndLine).$atomLimitEndBody."\x0D\xFF";
+    $atomLimitInput = $writeFixture('atom-memory-limit.bas', $atomLimitSource);
+    $atomLimitResult = $run(
+        array($atomLimitInput, '-m', 'ATOM', '-n', 'ATOM-LIMIT', '-o', 'atom-memory-limit.bin'),
+        $work
+    );
+    $atomLimitPath = $work . DIRECTORY_SEPARATOR . 'atom-memory-limit.bin';
+    $atomLimitProgram = is_file($atomLimitPath) ? file_get_contents($atomLimitPath) : '';
+    $check(
+        $atomLimitResult['status'] === 0
+            && strlen($atomLimitProgram) === $atomLimitSize
+            && $atomLimitProgram === $atomLimitExpected
+            && is_file($work . DIRECTORY_SEPARATOR . 'atom-memory-limit.uef'),
+        'Atom accepts an exact 22,272-byte image ending at $7FFF'
+    );
+
+    $firstAtomLimitNewline = strpos($atomLimitSource, "\n");
+    $atomOverLimitSource = substr_replace($atomLimitSource, 'X', $firstAtomLimitNewline, 0);
+    $atomOverLimitInput = $writeFixture('atom-over-memory-limit.bas', $atomOverLimitSource);
+    $atomOverLimitResult = $run(
+        array($atomOverLimitInput, '-m', 'ATOM', '-n', 'ATOM-LIMIT', '-o', 'atom-over-memory-limit.bin'),
+        $work
+    );
+    $check(
+        $atomOverLimitResult['status'] === 2
+            && strpos($atomOverLimitResult['output'], 'too large to fit below the screen memory at $8000') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-over-memory-limit.bin')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-over-memory-limit.uef'),
+        'Atom rejects a 22,273-byte image without creating misleading outputs'
+    );
+
     $apple1Input = $writeFixture('apple1-source.txt', "10 PRINT \"HI\"\n20 END\n");
     $apple1Result = $run(
-        array($apple1Input, '-m', 'APPLE1', '-o', 'apple1-sample.bas'),
+        array($apple1Input, '-m', 'APPLE1', '-o', 'apple1-sample-output.bas'),
         $work
     );
     $apple1Program = "\x09\x0A\x00\x61\x28\xC8\xC9\x29\x01"
         ."\x05\x14\x00\x51\x01";
     $apple1ExpectedWorkspace = str_repeat("\0", 2048 - strlen($apple1Program)).$apple1Program;
-    $apple1WorkspacePath = $work . DIRECTORY_SEPARATOR . 'apple1-sample.bas';
+    $apple1WorkspacePath = $work . DIRECTORY_SEPARATOR . 'apple1-sample-output.bas';
     $apple1Workspace = is_file($apple1WorkspacePath) ? file_get_contents($apple1WorkspacePath) : '';
-    $apple1WavPath = $work . DIRECTORY_SEPARATOR . 'apple1-sample.wav';
+    $apple1WavPath = $work . DIRECTORY_SEPARATOR . 'apple1-sample-output.wav';
     $apple1Wav = is_file($apple1WavPath) ? file_get_contents($apple1WavPath) : '';
     $check(
         $apple1Result['status'] === 0
