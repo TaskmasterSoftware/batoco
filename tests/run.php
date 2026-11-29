@@ -1020,6 +1020,67 @@ try {
     $electronAlias = $run(array($input, '-m', 'Acorn Electron', '-o', 'electron-alias.bbc'), $work);
     $check($electronAlias['status'] === 0, 'Acorn Electron display name is accepted as a machine alias');
 
+    $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
+    foreach (array(
+        'Oric-1' => array('ORIC1', '1.0'),
+        'Atmos' => array('ATMOS', '1.1')
+    ) as $label => $profile) {
+        list($machine, $basicVersion) = $profile;
+        $base = strtolower(str_replace('-', '', $label)) . '-sample';
+        $result = $run(array($oricInput, '-m', $machine, '-v', '-n', 'ORIC-DEMO', '-o', $base . '.tap'), $work);
+        $check($result['status'] === 0, $label . ' Extended BASIC ' . $basicVersion . ' creates a TAP image');
+        $tap = is_file($work . DIRECTORY_SEPARATOR . $base . '.tap')
+            ? file_get_contents($work . DIRECTORY_SEPARATOR . $base . '.tap')
+            : '';
+        $firstNext = 0x0501 + 14;
+        $terminator = $firstNext + 9;
+        $oricProgram = pack('v2', $firstNext, 10) . chr(186) . ' "Hello"' . "\0"
+            . pack('v2', $terminator, 20) . chr(151) . ' 10' . "\0" . "\0\0";
+        $oricHeader = str_repeat("\0", 9);
+        $oricHeader[2] = "\0";
+        $oricHeader[4] = chr(((0x0501 + strlen($oricProgram) - 1) >> 8) & 0xFF);
+        $oricHeader[5] = chr((0x0501 + strlen($oricProgram) - 1) & 0xFF);
+        $oricHeader[6] = "\x05";
+        $oricHeader[7] = "\x01";
+        $oricExpected = str_repeat("\x16", 3) . "\x24" . $oricHeader . "ORIC-DEMO\0" . $oricProgram;
+        $check($tap === $oricExpected, $label . ' writes the expected tokenized BASIC and Oric TAP header');
+        $profileName = $label === 'Oric-1' ? 'Oric-1' : 'Oric Atmos';
+        $check(strpos($result['output'], 'Using ' . $profileName . ' Extended BASIC ' . $basicVersion) !== false,
+            $label . ' selects the documented Extended BASIC profile');
+    }
+    $oricAlias = $run(array($oricInput, '-m', 'Oric', '-o', 'oric-alias.tap'), $work);
+    $check($oricAlias['status'] === 0, 'Oric shorthand selects the Oric-1 BASIC profile');
+    $oricRaw = $run(array($oricInput, '-m', 'ATMOS', '-r', '-o', 'oric-raw.bin'), $work);
+    $check($oricRaw['status'] === 0, 'Oric Atmos supports raw tokenized program output');
+    $oricRawBytes = is_file($work . DIRECTORY_SEPARATOR . 'oric-raw.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'oric-raw.bin')
+        : '';
+    $check($oricRawBytes === $oricProgram, 'raw Oric output contains the complete headerless tokenized program');
+    $oricAtmosCommands = $writeFixture('oric-atmos-commands.bas', "10 STORE A,\"DATA\"\n20 RECALL A,\"DATA\"\n");
+    $result = $run(array($oricAtmosCommands, '-m', 'ATMOS', '-r', '-o', 'atmos-commands.bin'), $work);
+    $check($result['status'] === 0, 'Atmos BASIC accepts its STORE and RECALL commands');
+    $atmosCommands = is_file($work . DIRECTORY_SEPARATOR . 'atmos-commands.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atmos-commands.bin')
+        : '';
+    $check(strpos($atmosCommands, "\x82 A,\"DATA\"") !== false
+        && strpos($atmosCommands, "\x83 A,\"DATA\"") !== false,
+        'Atmos emits the model-specific STORE and RECALL tokens');
+    $result = $run(array($oricAtmosCommands, '-m', 'ORIC1', '-o', 'oric1-atmos-only.tap'), $work);
+    $check($result['status'] === 2, 'Oric-1 rejects Atmos-only STORE and RECALL commands');
+    $check(strpos($result['output'], 'does not support STORE') !== false,
+        'Oric-1 reports the BASIC version needed by Atmos-only commands');
+    foreach (array(
+        array('-p'),
+        array('-z'),
+        array('-3'),
+        array('-a', '10')
+    ) as $oricConflict) {
+        $result = $run(array_merge(array($oricInput, '-m', 'ATMOS', '-o', 'oric-invalid-option.tap'), $oricConflict), $work);
+        $check($result['status'] === 2
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'oric-invalid-option.tap'),
+            'Oric rejects incompatible output option ' . implode(' ', $oricConflict));
+    }
+
     $lineListInput = $writeFixture('bbc-line-list.bas', "10 ON X GOTO 100,200\n");
     $result = $run(array($lineListInput, '-m', 'BBCMICRO', '-o', 'bbc-line-list.bbc'), $work);
     $check($result['status'] === 0, 'BBC BASIC converts comma-separated GOTO targets');
@@ -1211,7 +1272,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -1304,6 +1366,16 @@ try {
         is_file($work . DIRECTORY_SEPARATOR . 'web-atari.bas')
             && is_file($work . DIRECTORY_SEPARATOR . 'web-atari.cas'),
         'web mode writes both Atari output formats'
+    );
+    $response = $httpGet('input=sample.bas&m=ATMOS&o=web-oric.tap');
+    $check(
+        $response['status'] === 200 && strpos($response['body'], 'OK: wrote web-oric.tap') !== false,
+        'web mode accepts and reports the Oric Atmos TAP output'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-oric.tap')
+            && substr(file_get_contents($work . DIRECTORY_SEPARATOR . 'web-oric.tap'), 0, 4) === "\x16\x16\x16\x24",
+        'web mode writes an Oric TAP file with its native leader and sync marker'
     );
     $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
     $check(

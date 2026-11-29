@@ -3,7 +3,7 @@
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
 Commodore BASIC dialects, BBC BASIC II/IV, Amstrad CPC Locomotive BASIC, MSX
-BASIC 1.0/2.0, and Atari BASIC Revisions A, B, and C.
+BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and Oric Extended BASIC 1.0/1.1.
 
 ## Requirements
 
@@ -22,10 +22,11 @@ The input file comes first. Use `-m` to select a machine:
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
-`ATARI800XE`, or `ATARIXEGS`.
+`ATARI800XE`, `ATARIXEGS`, `ORIC1`, or `ATMOS`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
-and the CPC model numbers `464`, `664`, and `6128` are also accepted.
+`Oric-1`, `Oric`, and the CPC model numbers `464`, `664`, and `6128` are also
+accepted.
 
 Examples:
 
@@ -70,6 +71,9 @@ php batoco.php input.bas -m ATARI400 -o demo-atari.bas
 # Select a specific BASIC ROM revision
 php batoco.php input.bas -m ATARIBASICC -o demo-atari-c.bas
 
+# Create a native Oric Atmos cassette image
+php batoco.php input.bas -m ATMOS -n DEMO -o demo-oric.tap
+
 # Create audio for a real CPC cassette machine (no CDT conversion needed)
 php batoco.php input.bas -m CPC464 -w -o demo.wav
 ```
@@ -90,6 +94,23 @@ cassette name defaults to the output basename and is limited to six characters;
 `-n` overrides it. Mount the CAS image, enter `CLOAD"DEMO"` using its internal
 name, then type `RUN`. The CAS file is an emulator cassette image, not a
 waveform recording. See [MSX output and format notes](documentation/MSX-support.md).
+
+## Oric profiles
+
+| Machine option | Built-in BASIC | Default output |
+| --- | --- | --- |
+| `ORIC1` (or `ORIC`) | Extended BASIC 1.0 | Native Oric `.tap` cassette image |
+| `ATMOS` | Extended BASIC 1.1 | Native Oric `.tap` cassette image |
+
+Oric TAP files contain tokenized BASIC loaded at `$0501`, with an Oric tape
+header and the selected cassette name (`-n`, up to 17 printable ASCII
+characters; otherwise the output basename). The TAP header does not request
+automatic execution; enter `RUN` after loading. Use `-r` for the headerless
+tokenized program bytes. Atmos-only `STORE` and `RECALL` commands are rejected
+for the Oric-1 profile. The model ROM versions and token differences follow the
+[Oric Atmos Manual](https://www.defence-force.org/computing/oric/library/lib_manual_oric/files/manual_atmos.pdf)
+and the OSDK [BASIC-to-TAP](https://osdk.org/index.php?page=documentation&subpage=bas2tap)
+and [tape-header](https://osdk.org/index.php?page=documentation&subpage=header) references.
 
 ## Commodore profiles
 
@@ -154,7 +175,8 @@ programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
 options, including linked multi-sector files, track transitions, and oversized
 PRG rejection; CPC model profiles, Locomotive BASIC versions, AMSDOS headers,
 raw tokenized output, DSK layout, cassette headers, segment CRCs and block
-boundaries; and web mode input/output filename restrictions.
+boundaries; Oric-1/Atmos BASIC tokens, TAP headers, load addresses, raw output,
+and profile-specific commands; and web mode input/output filename restrictions.
 
 An optional original-ROM CPC integration check loads and runs generated files:
 
