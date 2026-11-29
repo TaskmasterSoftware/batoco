@@ -20,6 +20,10 @@ args = "cpc-emulator"
 task = "workflow.run"
 args = "c64-emulator"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "apple1-emulator"
+
 [[workflows.workflow]]
 name = "test"
 author = "agent"
@@ -53,6 +57,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "python3 tests/c64-emulator.py"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "apple1-emulator"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "python3 tests/apple1-emulator.py"
 
 [workflows.workflow.metadata]
 isValidation = true
