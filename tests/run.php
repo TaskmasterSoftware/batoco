@@ -1584,6 +1584,28 @@ try {
             && !file_exists($work . DIRECTORY_SEPARATOR . 'oric-address-overflow.tap'),
         'Oric rejects a program one byte beyond $FFFF before creating output'
     );
+    $oricRawBoundaryResult = $run(
+        array($oricBoundaryInput, '-m', 'ATMOS', '-r', '-o', 'oric-raw-address-boundary.bin'),
+        $work
+    );
+    $oricRawBoundaryPath = $work . DIRECTORY_SEPARATOR . 'oric-raw-address-boundary.bin';
+    $oricRawBoundary = is_file($oricRawBoundaryPath) ? file_get_contents($oricRawBoundaryPath) : '';
+    $check(
+        $oricRawBoundaryResult['status'] === 0
+            && strlen($oricRawBoundary) === 0xFFFF - 0x0501 + 1
+            && $oricRawBoundary === $oricBoundaryProgram,
+        'Oric raw output accepts a program ending at $FFFF'
+    );
+    $oricRawOverflowResult = $run(
+        array($oricOverflowInput, '-m', 'ATMOS', '-r', '-o', 'oric-raw-address-overflow.bin'),
+        $work
+    );
+    $check(
+        $oricRawOverflowResult['status'] === 2
+            && strpos($oricRawOverflowResult['output'], 'too large for the address space') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'oric-raw-address-overflow.bin'),
+        'Oric raw output rejects a program one byte beyond $FFFF before creating output'
+    );
     $oricMaxName = 'ORIC-NAME-1234567';
     $oricMaxNameResult = $run(
         array($oricInput, '-m', 'ATMOS', '-n', $oricMaxName, '-o', 'oric-max-name.tap'),
