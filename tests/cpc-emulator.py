@@ -318,6 +318,35 @@ def cassette_pulses(image):
     return b"".join(struct.pack("<I", pulse) for pulse in pulses)
 
 
+def cdt_cpc_block_counts(image):
+    """Count CDT records and CPC payload blocks in a generated container."""
+    if image[:10] != b"ZXTape!\x1a\x01\x14":
+        raise RuntimeError("Unexpected CDT signature/version")
+    records = data_blocks = 0
+    pos = 10
+    while pos < len(image):
+        kind = image[pos]
+        pos += 1
+        if kind == 0x20:
+            pos += 2
+        elif kind == 0x11:
+            if pos + 18 > len(image):
+                raise RuntimeError("Truncated CDT turbo block header")
+            size = int.from_bytes(image[pos + 15:pos + 18], "little")
+            data = image[pos + 18:pos + 18 + size]
+            if len(data) != size:
+                raise RuntimeError("Truncated CDT turbo block data")
+            if data[:1] == b"\x16":
+                data_blocks += 1
+            pos += 18 + size
+            records += 1
+        else:
+            raise RuntimeError(f"Unsupported CDT block {kind:02x}")
+        if pos > len(image):
+            raise RuntimeError("Truncated CDT block")
+    return records, data_blocks
+
+
 def run_cassette(model, name, source_text, expected, blocks, wav_rate=None, inverted=False):
     source = WORK / f"{model}-tape-{name}.bas"
     source.write_text(source_text)
@@ -370,13 +399,17 @@ def run_cassette_filename_cases():
     # Both programs are actual -cdt exports. Only their container headers are
     # removed when joining the deck; firmware sees pulses, not decoded names.
     cases = [
-        ("normalized", "other.cdt", "OTHER", "wanted.cdt", "WANTED"),
+        ("normalized", "other.cdt", "OTHER", "wanted.cdt", "WANTED", "TARGET RAN"),
         # Differ only at character 16: a prefix-only comparison must fail.
         ("sixteen", "abcdefghijklmnoq.cdt", "ABCDEFGHIJKLMNOQ",
-         "abcdefghijklmnop-extra.cdt", "ABCDEFGHIJKLMNOP"),
+         "abcdefghijklmnop-extra.cdt", "ABCDEFGHIJKLMNOP", "TARGET RAN"),
+        # The selected program spans two real cassette data blocks; the
+        # unrelated one-block program is first on the same pulse deck.
+        ("multi-block", "unrelated.cdt", "UNRELATED",
+         "requested.cdt", "REQUESTED", "TARGET MULTI BLOCK OK"),
     ]
     for model in (464, 664, 6128):
-        for name, wrong_basename, wrong_name, basename, filename in cases:
+        for name, wrong_basename, wrong_name, basename, filename, expected in cases:
             directory = WORK / f"{model}-cassette-name-{name}"
             directory.mkdir(exist_ok=True)
             exports = []
@@ -384,10 +417,17 @@ def run_cassette_filename_cases():
                     (wrong_basename, wrong_name, "DECOY"),
                     (basename, filename, "TARGET")):
                 source = directory / f"{role.lower()}.bas"
-                # Assemble the marker at runtime, rather than simply finding
-                # a source literal or echo of the requested cassette name.
-                source.write_text(f'10 MODE 1\n20 a$="{role}"\n'
-                                  '30 a$=a$+" RAN"\n40 PRINT a$\n50 END\n')
+                if name == "multi-block" and role == "TARGET":
+                    source.write_text(
+                        '10 MODE 1\n'
+                        + "".join(f'{line} REM {"X" * 200}\n'
+                                  for line in range(20, 140, 10))
+                        + f'140 PRINT "{expected}"\n150 END\n')
+                else:
+                    # Assemble the marker at runtime, rather than simply finding
+                    # a source literal or echo of the requested cassette name.
+                    source.write_text(f'10 MODE 1\n20 a$="{role}"\n'
+                                      '30 a$=a$+" RAN"\n40 PRINT a$\n50 END\n')
                 output = directory / output_name
                 result = subprocess.run(
                     ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
@@ -395,6 +435,23 @@ def run_cassette_filename_cases():
                 if result.returncode:
                     raise RuntimeError(result.stdout + result.stderr)
                 image = output.read_bytes()
+                if name == "multi-block" and role == "TARGET":
+                    raw = directory / "target-raw.bas"
+                    result = convert(source, model, raw, raw=True)
+                    if result.returncode:
+                        raise RuntimeError(result.stdout + result.stderr)
+                    payload = raw.read_bytes()
+                    marker_at = payload.rfind(expected.encode())
+                    raw_blocks = (len(payload) + 2047) // 2048
+                    cdt_records, cdt_blocks = cdt_cpc_block_counts(image)
+                    if (raw_blocks != 2 or marker_at <= 2048
+                            or cdt_blocks != raw_blocks
+                            or cdt_records != raw_blocks * 2):
+                        raise RuntimeError(
+                            f"CPC {model} named target is not a two-block tape "
+                            f"with its completion marker beyond 2 KB "
+                            f"(raw={len(payload)}, marker={marker_at}, "
+                            f"CDT records={cdt_records}, data blocks={cdt_blocks})")
                 # Initial pause (3), turbo record header (19), sync byte (1).
                 # Assert the actual export's name, not a hand-built replacement.
                 if (image[:13] != b"ZXTape!\x1a\x01\x14\x20\xd0\x07"
@@ -406,29 +463,29 @@ def run_cassette_filename_cases():
             (directory / "combined.cdt").write_bytes(combined)
             deck = directory / "combined.pulses"
             deck.write_bytes(cassette_pulses(combined))
-            for selection, requested, expected, forbidden in (
-                    ("target", filename, "TARGET RAN", "DECOY RAN"),
-                    ("decoy", wrong_name, "DECOY RAN", "TARGET RAN"),
-                    ("wildcard", None, "DECOY RAN", "TARGET RAN")):
+            for selection, requested, selected_expected, forbidden in (
+                    ("target", filename, expected, "DECOY RAN"),
+                    ("decoy", wrong_name, "DECOY RAN", expected),
+                    ("wildcard", None, "DECOY RAN", expected)):
                 command = [str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
-                           str(deck), expected]
+                           str(deck), selected_expected]
                 command += ["--tape-filename", requested] if requested else ["tape"]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=60)
                 (directory / f"{selection}.txt").write_text(result.stdout + result.stderr)
-                check_cassette_selection(result, expected, forbidden)
+                check_cassette_selection(result, selected_expected, forbidden)
                 if requested and (f'Cassette selection: RUN"{requested}"; '
                                   f'|TAPE={int(model != 464)}') not in result.stderr:
                     raise RuntimeError("Named cassette command/transport was not confirmed")
                 # The same real trace must not be accepted for the other
                 # program. This guards the selection oracle's negative path.
                 try:
-                    check_cassette_selection(result, forbidden, expected)
+                    check_cassette_selection(result, forbidden, selected_expected)
                 except RuntimeError:
                     pass
                 else:
                     raise RuntimeError("Cassette selection oracle accepted the wrong program")
                 print(f"PASS: CPC {model} cassette name {name} {selection}: "
-                      f"{expected}, Ready", flush=True)
+                      f"{selected_expected}, Ready", flush=True)
 
 
 def damaged_tape_variants(image):
