@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <stdbool.h>
 static bool cassette_input(void);
 #define CHIPS_IMPL
@@ -229,15 +230,59 @@ static void trace(void *unused, uint64_t pins) {
 
 static chips_range_t read_file(const char *path, long limit) {
     FILE *file = fopen(path, "rb");
-    if (!file) { perror(path); exit(2); }
-    if (fseek(file, 0, SEEK_END)) exit(2);
+    if (!file) {
+        fprintf(stderr, "Cannot open input '%s': %s\n", path, strerror(errno));
+        exit(2);
+    }
+    if (fseek(file, 0, SEEK_END)) {
+        fprintf(stderr, "Cannot seek to end of input '%s': %s\n",
+                path, strerror(errno));
+        fclose(file);
+        exit(2);
+    }
     long size = ftell(file);
-    if (size <= 0 || size > limit || fseek(file, 0, SEEK_SET)) {
-        fprintf(stderr, "Empty or oversized input: %s\n", path);
+    if (size < 0) {
+        fprintf(stderr, "Cannot determine size of input '%s': %s\n",
+                path, strerror(errno));
+        fclose(file);
+        exit(2);
+    }
+    if (size == 0) {
+        fprintf(stderr, "Empty input: %s\n", path);
+        fclose(file);
+        exit(2);
+    }
+    if (size > limit) {
+        fprintf(stderr, "Input too large: %s (%ld bytes; limit %ld bytes)\n",
+                path, size, limit);
+        fclose(file);
+        exit(2);
+    }
+    if (fseek(file, 0, SEEK_SET)) {
+        fprintf(stderr, "Cannot rewind input '%s': %s\n",
+                path, strerror(errno));
+        fclose(file);
         exit(2);
     }
     void *data = malloc((size_t) size);
-    if (!data || fread(data, 1, (size_t) size, file) != (size_t) size) exit(2);
+    if (!data) {
+        fprintf(stderr, "Cannot allocate %ld bytes for input '%s'\n", size, path);
+        fclose(file);
+        exit(2);
+    }
+    size_t bytes_read = fread(data, 1, (size_t) size, file);
+    if (bytes_read != (size_t) size) {
+        if (ferror(file)) {
+            fprintf(stderr, "I/O error reading input '%s' after %zu of %ld bytes\n",
+                    path, bytes_read, size);
+        } else {
+            fprintf(stderr, "Unexpected end of input '%s': read %zu of %ld bytes\n",
+                    path, bytes_read, size);
+        }
+        free(data);
+        fclose(file);
+        exit(2);
+    }
     fclose(file);
     return (chips_range_t){ .ptr = data, .size = (size_t) size };
 }

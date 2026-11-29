@@ -12,6 +12,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 import sys
 from cpc_core import cassette_core
@@ -751,7 +752,7 @@ def run_wav_container_cases():
                                 capture_output=True, text=True, timeout=10)
         # Exact exit status excludes signals, loader failures and false passes.
         diagnostic = ("Invalid WAV: expected mono unsigned 8-bit PCM at 8000..192000 Hz\n"
-                      if container else f"Empty or oversized input: {path}\n")
+                      if container else f"Empty input: {path}\n")
         if (result.returncode != 2 or result.stdout
                 or result.stderr != diagnostic):
             raise RuntimeError(f"WAV container {name}: not a clean parser rejection:\n{result}")
@@ -759,8 +760,93 @@ def run_wav_container_cases():
     print(f"PASS: WAV containers: {len(positive)} valid, {len(negative)} invalid", flush=True)
 
 
+def run_file_read_error_cases():
+    """File-system failures in read_file, separate from WAV parsing failures."""
+    executable = WORK / "cpc-emulator"
+    with tempfile.TemporaryDirectory(prefix="file-read-errors-", dir=WORK) as directory:
+        case_dir = Path(directory)
+        missing = case_dir / "wav-input-does-not-exist.wav"
+        result = subprocess.run(
+            [str(executable), "--check-wav-container", str(missing)],
+            capture_output=True, text=True, timeout=10)
+        if (result.returncode != 2 or result.stdout
+                or not result.stderr.startswith(f"Cannot open input '{missing}': ")):
+            raise RuntimeError(f"Missing WAV input was not rejected clearly:\n{result}")
+        print("PASS: missing WAV input reports an open error (exit 2)", flush=True)
+
+        unreadable = case_dir / "wav-input-unreadable.wav"
+        unreadable.write_bytes(b"unreadable input fixture")
+        unreadable.chmod(0)
+        run_as = {}
+        can_test_unreadable = True
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            try:
+                import pwd
+                unprivileged_uid = pwd.getpwnam("nobody").pw_uid
+            except (ImportError, KeyError):
+                print("SKIP: unreadable-file case needs an unprivileged account", flush=True)
+                can_test_unreadable = False
+            else:
+                case_dir.chmod(0o755)
+
+                def drop_privileges():
+                    os.setuid(unprivileged_uid)
+
+                run_as["preexec_fn"] = drop_privileges
+        else:
+            case_dir.chmod(0o755)
+        if can_test_unreadable:
+            result = subprocess.run(
+                [str(executable), "--check-wav-container", str(unreadable)],
+                capture_output=True, text=True, timeout=10, **run_as)
+            if (result.returncode != 2 or result.stdout
+                    or not result.stderr.startswith(
+                        f"Cannot open input '{unreadable}': Permission denied")):
+                raise RuntimeError(f"Unreadable WAV input was not rejected clearly:\n{result}")
+            print("PASS: unreadable WAV input reports a permission error (exit 2)", flush=True)
+
+        oversized = case_dir / "wav-input-over-limit.wav"
+        with oversized.open("wb") as file:
+            file.truncate(64 * 1024 * 1024 + 1)
+        result = subprocess.run(
+            [str(executable), "--check-wav-container", str(oversized)],
+            capture_output=True, text=True, timeout=10)
+        expected = (f"Input too large: {oversized} (67108865 bytes; "
+                    "limit 67108864 bytes)\n")
+        if result.returncode != 2 or result.stdout or result.stderr != expected:
+            raise RuntimeError(f"Oversized WAV input was not rejected clearly:\n{result}")
+        print("PASS: WAV input above 64 MiB reports its size limit (exit 2)", flush=True)
+
+        if not hasattr(os, "mkfifo"):
+            print("SKIP: FIFO seek-error case is unavailable on this platform", flush=True)
+            return
+        fifo = case_dir / "wav-input-nonseekable.fifo"
+        os.mkfifo(fifo)
+        process = subprocess.Popen(
+            [str(executable), "--check-wav-container", str(fifo)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            # Opening the writer releases the child's blocking fopen; closing it
+            # leaves a valid non-seekable input on which SEEK_END must fail.
+            with fifo.open("wb"):
+                pass
+            stdout, stderr = process.communicate(timeout=10)
+        except Exception:
+            process.kill()
+            process.communicate()
+            raise
+        if (process.returncode != 2 or stdout
+                or not stderr.startswith(f"Cannot seek to end of input '{fifo}': ")):
+            raise RuntimeError(f"Non-seekable WAV input was not rejected clearly:\n"
+                               f"exit={process.returncode}\nstdout={stdout}\nstderr={stderr}")
+        print("PASS: non-seekable WAV input reports a seek error (exit 2)", flush=True)
+
+
 def main():
     prepare()
+    if sys.argv[1:] == ["--file-errors"]:
+        run_file_read_error_cases()
+        return
     if sys.argv[1:] == ["--wav-containers"]:
         run_wav_container_cases()
         return
@@ -775,7 +861,8 @@ def main():
         run_cassette_filename_cases()
         return
     if sys.argv[1:]:
-        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names|--wav-motor|--wav-containers]")
+        raise RuntimeError("Usage: cpc-emulator.py [--damaged-tapes|--cassette-names|--wav-motor|--wav-containers|--file-errors]")
+    run_file_read_error_cases()
     run_wav_container_cases()
     subprocess.run([str(WORK / "cpc-emulator"), "--check-wav-motor"],
                    check=True, timeout=30)
