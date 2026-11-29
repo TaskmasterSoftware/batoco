@@ -1207,6 +1207,76 @@ try {
         'Atom UEF splits long programs into numbered 256-byte blocks with valid checksums'
     );
 
+    foreach(array(255, 256, 257) as $atomBoundaryLength) {
+        $atomBoundaryExtra = $atomBoundaryLength - (20 * 12 + 2);
+        $atomBoundarySource = '';
+        $atomBoundaryExpected = '';
+        for($atomBoundaryLine = 1; $atomBoundaryLine <= 20; $atomBoundaryLine++) {
+            $lineNumber = $atomBoundaryLine * 10;
+            $text = str_repeat('X', 1 + ($atomBoundaryLine === 1 ? $atomBoundaryExtra : 0));
+            $statement = 'PRINT "'.$text.'"';
+            $atomBoundarySource .= $lineNumber.' '.$statement."\n";
+            $atomBoundaryExpected .= "\x0D".pack('n', $lineNumber).$statement;
+        }
+        $atomBoundaryExpected .= "\x0D\xFF";
+        $atomBoundaryInput = $writeFixture(
+            'atom-boundary-'.$atomBoundaryLength.'.bas',
+            $atomBoundarySource
+        );
+        $atomBoundaryBase = 'atom-'.$atomBoundaryLength;
+        $atomBoundaryResult = $run(
+            array($atomBoundaryInput, '-m', 'ATOM', '-n', 'ATOM-BOUNDARY', '-o', $atomBoundaryBase.'.bin'),
+            $work
+        );
+        $atomBoundaryProgramPath = $work . DIRECTORY_SEPARATOR . $atomBoundaryBase.'.bin';
+        $atomBoundaryProgram = is_file($atomBoundaryProgramPath)
+            ? file_get_contents($atomBoundaryProgramPath)
+            : '';
+        $atomBoundaryUef = $readUef($atomBoundaryBase.'.uef');
+        $atomBoundaryChunks = array_values(array_filter($atomBoundaryUef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0104;
+        }));
+        $atomBoundaryBlockLengths = $atomBoundaryLength <= 256
+            ? array($atomBoundaryLength)
+            : array(256, 1);
+        $atomBoundaryBlockCount = count($atomBoundaryBlockLengths);
+        $atomBoundaryValid = $atomBoundaryResult['status'] === 0
+            && $atomBoundaryProgram === $atomBoundaryExpected
+            && strlen($atomBoundaryProgram) === $atomBoundaryLength
+            && count($atomBoundaryChunks) === $atomBoundaryBlockCount * 3;
+        $atomBoundaryRestored = '';
+
+        if($atomBoundaryValid) {
+            foreach($atomBoundaryBlockLengths as $blockIndex => $expectedBlockLength) {
+                $chunkIndex = $blockIndex * 3;
+                $block = $inspectAtomBlock(
+                    $atomBoundaryChunks[$chunkIndex]['data'],
+                    $atomBoundaryChunks[$chunkIndex + 1]['data'],
+                    $atomBoundaryChunks[$chunkIndex + 2]['data']
+                );
+                $expectedFlags = 0x40
+                    | ($blockIndex < $atomBoundaryBlockCount - 1 ? 0x80 : 0)
+                    | ($blockIndex === 0 ? 0 : 0x20);
+                $expectedBlockData = substr($atomBoundaryExpected, $blockIndex * 256, $expectedBlockLength);
+                $atomBoundaryValid = $atomBoundaryValid && $block['valid']
+                    && $block['name'] === 'ATOM-BOUNDARY'
+                    && $block['block'] === $blockIndex
+                    && $block['length'] === $expectedBlockLength
+                    && $block['exec'] === 0xC2B2
+                    && $block['load'] === 0x2900 + $blockIndex * 256
+                    && $block['flags'] === $expectedFlags
+                    && $block['data'] === $expectedBlockData;
+                $atomBoundaryRestored .= $block['data'];
+            }
+        }
+
+        $check(
+            $atomBoundaryValid && $atomBoundaryRestored === $atomBoundaryExpected,
+            'Atom cassette round-trips exactly '.$atomBoundaryLength.' encoded bytes across '
+                .$atomBoundaryBlockCount.' block(s), including length-minus-one and block transitions'
+        );
+    }
+
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
     foreach (array(
         'Oric-1' => array('ORIC1', '1.0'),
