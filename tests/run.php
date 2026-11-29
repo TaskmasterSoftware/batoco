@@ -360,6 +360,232 @@ try {
         );
     }
 
+    $atariInput = $writeFixture(
+        'atari-basic-sample.bas',
+        "10 A=10:PRINT \"HI\";A\n20 GOTO 10\n30 END\n"
+    );
+    $atariOutputs = array();
+    foreach (array(
+        'ATARIBASICA' => 'A',
+        'ATARIBASICB' => 'B',
+        'ATARIBASICC' => 'C'
+    ) as $machine => $revision) {
+        $base = 'atari-rev-' . strtolower($revision);
+        $result = $run(array($atariInput, '-m', $machine, '-v', '-o', $base . '.bas'), $work);
+        $basPath = $work . DIRECTORY_SEPARATOR . $base . '.bas';
+        $casPath = $work . DIRECTORY_SEPARATOR . $base . '.cas';
+        $bas = is_file($basPath) ? file_get_contents($basPath) : '';
+        $cas = is_file($casPath) ? file_get_contents($casPath) : '';
+        $check($result['status'] === 0, 'Atari BASIC Revision ' . $revision . ' conversion succeeds');
+        $check(strpos($result['output'], 'Atari BASIC Rev. ' . $revision) !== false,
+            'Atari BASIC Revision ' . $revision . ' profile is selected');
+        $check($bas !== '' && $cas !== '', 'Atari Revision ' . $revision . ' creates .BAS and .CAS files');
+        $atariOutputs[$revision] = array('bas' => $bas, 'cas' => $cas);
+    }
+
+    $atariBas = $atariOutputs['A']['bas'];
+    $atariHeader = strlen($atariBas) >= 14 ? unpack('v7', substr($atariBas, 0, 14)) : array();
+    $atariVntLength = isset($atariHeader[3], $atariHeader[2]) ? $atariHeader[3] - $atariHeader[2] + 1 : 0;
+    $atariVnt = $atariVntLength > 0 ? substr($atariBas, 14, $atariVntLength) : '';
+    $atariVvtOffset = 14 + $atariVntLength;
+    $atariProgramOffset = $atariVvtOffset + 8;
+    $atariProgram = $atariProgramOffset <= strlen($atariBas) ? substr($atariBas, $atariProgramOffset) : '';
+    $check(
+        isset($atariHeader[1], $atariHeader[2], $atariHeader[3], $atariHeader[4], $atariHeader[5], $atariHeader[6], $atariHeader[7])
+            && $atariHeader[1] === 0 && $atariHeader[2] === 0x100
+            && $atariHeader[4] === $atariHeader[2] + $atariVntLength
+            && $atariHeader[5] === $atariHeader[4] + 8
+            && $atariHeader[6] < $atariHeader[7]
+            && substr($atariBas, -10) === "\x00\x80\x0A\x0A\x19\x0F"."C:\x9B\x16",
+        'Atari .BAS contains consistent memory pointers and a variable table'
+    );
+    $check($atariVnt === "\xC1\0", 'Atari .BAS stores the variable name table in native form');
+    $check(
+        substr($atariBas, $atariVvtOffset, 8) === "\0\0".str_repeat("\0", 6),
+        'Atari .BAS stores an initialized scalar variable entry'
+    );
+    $check(
+        strpos($atariProgram, "\x36\x80\x2D\x0E\x40\x10\x00\x00\x00\x00\x14") !== false
+            && strpos($atariProgram, "\x20\x0FHI\x9B\x15\x80\x16") !== false
+            && strpos($atariProgram, "\x0A\x17\x0A\x00") !== false,
+        'Atari .BAS encodes implied LET, PRINT, strings, and line references'
+    );
+    $check(
+        $atariOutputs['A']['bas'] === $atariOutputs['B']['bas']
+            && $atariOutputs['B']['bas'] === $atariOutputs['C']['bas'],
+        'Atari BASIC revisions share the documented token and file layout'
+    );
+
+    $parseAtariCas = function ($cas) {
+        $chunks = array();
+        $offset = 0;
+        while($offset + 8 <= strlen($cas))
+        {
+            $type = substr($cas, $offset, 4);
+            $header = unpack('vlength/vaux', substr($cas, $offset + 4, 4));
+            $length = $header['length'];
+            if($offset + 8 + $length > strlen($cas))
+                return array();
+            $chunks[] = array(
+                'type' => $type,
+                'aux' => $header['aux'],
+                'data' => substr($cas, $offset + 8, $length)
+            );
+            $offset += 8 + $length;
+        }
+        return $offset === strlen($cas) ? $chunks : array();
+    };
+    $atariCasChunks = $parseAtariCas($atariOutputs['A']['cas']);
+    $atariCasRecords = array_values(array_filter($atariCasChunks, function ($chunk) {
+        return $chunk['type'] === 'data';
+    }));
+    $atariRestored = '';
+    $atariChecksumsValid = true;
+    foreach ($atariCasRecords as $recordChunk) {
+        $record = $recordChunk['data'];
+        if (strlen($record) !== 132 || substr($record, 0, 2) !== "\x55\x55") {
+            $atariChecksumsValid = false;
+            continue;
+        }
+        $checksum = 0;
+        for ($index = 0; $index < 131; $index++)
+            $checksum += ord($record[$index]);
+        while ($checksum > 0xFF)
+            $checksum = ($checksum & 0xFF) + ($checksum >> 8);
+        $atariChecksumsValid = $atariChecksumsValid && ord($record[131]) === $checksum;
+        if ($record[2] === "\xFA")
+            $atariRestored .= substr($record, 3, ord($record[130]));
+        elseif ($record[2] === "\xFC")
+            $atariRestored .= substr($record, 3, 128);
+    }
+    $check(
+        count($atariCasChunks) >= 4
+            && $atariCasChunks[0]['type'] === 'FUJI'
+            && $atariCasChunks[1]['type'] === 'baud'
+            && $atariCasChunks[1]['aux'] === 600
+            && $atariCasRecords[0]['aux'] === 20000,
+        'Atari .CAS uses a tape description, 600-baud setting, and cassette lead-in'
+    );
+    $check(
+        count($atariCasRecords) >= 2
+            && $atariCasRecords[count($atariCasRecords) - 1]['data'][2] === "\xFE"
+            && $atariChecksumsValid,
+        'Atari .CAS contains valid checksummed data and EOF records'
+    );
+    $check($atariRestored === $atariOutputs['A']['bas'],
+        'Atari .CAS records reconstruct the complete tokenized .BAS file');
+
+    $largeAtariInput = $writeFixture(
+        'atari-large-cassette.bas',
+        "10 REM " . str_repeat('A', 120) . "\n20 REM " . str_repeat('B', 120) . "\n"
+    );
+    $result = $run(array($largeAtariInput, '-m', 'ATARIBASICC', '-o', 'atari-large-cassette.bas'), $work);
+    $largeAtariBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.bas') : '';
+    $largeAtariCas = is_file($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.cas') : '';
+    $largeAtariChunks = $parseAtariCas($largeAtariCas);
+    $largeAtariRecords = array_values(array_filter($largeAtariChunks, function ($chunk) {
+        return $chunk['type'] === 'data';
+    }));
+    $largeAtariFlags = array_map(function ($chunk) {
+        return ord($chunk['data'][2]);
+    }, $largeAtariRecords);
+    $check($result['status'] === 0 && strlen($largeAtariBas) > 256,
+        'Atari BASIC creates a multi-record cassette for a larger program');
+    $check(
+        in_array(0xFC, $largeAtariFlags, true)
+            && in_array(0xFA, $largeAtariFlags, true)
+            && end($largeAtariFlags) === 0xFE,
+        'Atari .CAS marks full, partial, and EOF records correctly'
+    );
+
+    $atariArrayInput = $writeFixture('atari-array.bas', "10 DIM A(5),B$(3)\n20 A(1)=2:B$(1)=\"X\"\n");
+    $result = $run(array($atariArrayInput, '-m', 'ATARIBASICB', '-o', 'atari-array.bas'), $work);
+    $atariArrayBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-array.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-array.bas') : '';
+    $atariArrayHeader = strlen($atariArrayBas) >= 14 ? unpack('v7', substr($atariArrayBas, 0, 14)) : array();
+    $atariArrayVntLength = isset($atariArrayHeader[3], $atariArrayHeader[2])
+        ? $atariArrayHeader[3] - $atariArrayHeader[2] + 1 : 0;
+    $atariArrayVnt = $atariArrayVntLength > 0 ? substr($atariArrayBas, 14, $atariArrayVntLength) : '';
+    $atariArrayVvtOffset = 14 + $atariArrayVntLength;
+    $check(
+        $result['status'] === 0 && $atariArrayVnt === "\x41\xA8\x42\x24\xA8\0"
+            && substr($atariArrayBas, $atariArrayVvtOffset, 16)
+                === "\x40\0".str_repeat("\0", 6)."\x80\x01".str_repeat("\0", 6),
+        'Atari BASIC DIM statements create native numeric and string-array entries'
+    );
+
+    foreach (array(
+        'ATARI400' => 'Rev. A',
+        'ATARI800' => 'Rev. A',
+        'ATARI600XL' => 'Rev. B',
+        'ATARI800XLB' => 'Rev. B',
+        'ATARI800XLC' => 'Rev. C',
+        'ATARI65XE' => 'Rev. C',
+        'ATARI130XE' => 'Rev. C',
+        'ATARI800XE' => 'Rev. C',
+        'ATARIXEGS' => 'Rev. C'
+    ) as $machine => $version) {
+        $result = $run(array($atariInput, '-m', $machine, '-v', '-o', 'atari-machine-alias.bas'), $work);
+        $check($result['status'] === 0 && strpos($result['output'], $version) !== false,
+            $machine . ' selects its model-default Atari BASIC revision');
+    }
+
+    $atariCompactInput = $writeFixture(
+        'atari-compact-statements.bas',
+        "10 TOTAL=99.9999999999:GOTO20\n20 PRINT TOTAL\n"
+    );
+    $result = $run(array($atariCompactInput, '-m', 'ATARIBASICA', '-o', 'atari-compact-statements.bas'), $work);
+    $compactBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-compact-statements.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-compact-statements.bas') : '';
+    $compactHeader = strlen($compactBas) >= 14 ? unpack('v7', substr($compactBas, 0, 14)) : array();
+    $compactVntLength = isset($compactHeader[3], $compactHeader[2])
+        ? $compactHeader[3] - $compactHeader[2] + 1 : 0;
+    $compactProgramOffset = 14 + $compactVntLength + 8;
+    $compactProgram = substr($compactBas, $compactProgramOffset);
+    $check(
+        $result['status'] === 0
+            && substr($compactBas, 14, $compactVntLength) === "TOTA\xCC\0"
+            && strpos($compactProgram, "\x0E\x41\x01\0\0\0\0") !== false
+            && strpos($compactProgram, "\x0A\x17\x14\0") !== false,
+        'Atari tokenization handles compact GOTO, keyword-like names, and rounded BCD numbers'
+    );
+
+    $result = $run(
+        array($atariInput, '-m', 'ATARIBASICA', '-n', 'CUSTOM TAPE', '-o', 'atari-custom-name.bas'),
+        $work
+    );
+    $customAtariCas = is_file($work . DIRECTORY_SEPARATOR . 'atari-custom-name.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-custom-name.cas') : '';
+    $customAtariChunks = $parseAtariCas($customAtariCas);
+    $check(
+        $result['status'] === 0 && isset($customAtariChunks[0])
+            && $customAtariChunks[0]['type'] === 'FUJI'
+            && $customAtariChunks[0]['data'] === 'CUSTOM TAPE',
+        'Atari -n sets the cassette description in the CAS file'
+    );
+
+    $unsupportedAtariInput = $writeFixture('atari-unsupported-character.bas', "10 PRINT @\n");
+    $result = $run(
+        array($unsupportedAtariInput, '-m', 'ATARIBASICA', '-o', 'unsupported-char-output.bas'),
+        $work
+    );
+    $check(
+        $result['status'] === 2
+            && strpos($result['output'], 'unsupported character') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'unsupported-char-output.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'unsupported-char-output.cas'),
+        'Atari BASIC rejects unsupported syntax instead of writing invalid token bytes'
+    );
+
+    $result = $run(array($atariInput, '-m', 'ATARI800XL', '-o', 'ambiguous-atari.bas'), $work);
+    $check($result['status'] === 2
+        && strpos($result['output'], 'choose ATARI800XLB or ATARI800XLC') !== false
+        && !file_exists($work . DIRECTORY_SEPARATOR . 'ambiguous-atari.bas')
+        && !file_exists($work . DIRECTORY_SEPARATOR . 'ambiguous-atari.cas'),
+        'Ambiguous Atari 800XL revisions are rejected before output is written');
+
     $result = $run(array($input, '-m', 'SPECTRUM', '-o', 'spectrum.tap'), $work);
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
     $checkFileHash('spectrum.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
@@ -984,7 +1210,8 @@ try {
     if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -1064,6 +1291,27 @@ try {
         is_file($work . DIRECTORY_SEPARATOR . 'web-msx.bas')
             && is_file($work . DIRECTORY_SEPARATOR . 'web-msx.cas'),
         'web mode writes both MSX output formats'
+    );
+
+    $response = $httpGet('input=sample.bas&m=ATARIBASICB&o=web-atari.cas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-atari.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-atari.cas') !== false,
+        'web mode accepts Atari BASIC and reports both generated files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-atari.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-atari.cas'),
+        'web mode writes both Atari output formats'
+    );
+    $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
+    $check(
+        $response['status'] === 400
+            && strpos($response['body'], 'choose ATARI800XLB or ATARI800XLC') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'bad-atari.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'bad-atari.cas'),
+        'web mode rejects ambiguous Atari 800XL revisions before writing files'
     );
 
     $response = $httpGet('input=sample.bas&m=CPC6128&o=web-cpc.bas');

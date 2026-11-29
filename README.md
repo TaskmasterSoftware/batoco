@@ -2,8 +2,8 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, BBC BASIC II/IV, Amstrad CPC Locomotive BASIC, and
-MSX BASIC 1.0/2.0.
+Commodore BASIC dialects, BBC BASIC II/IV, Amstrad CPC Locomotive BASIC, MSX
+BASIC 1.0/2.0, and Atari BASIC Revisions A, B, and C.
 
 ## Requirements
 
@@ -19,7 +19,10 @@ The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMICRO`,
-`BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, or `MSX2`.
+`BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
+`ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
+`ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
+`ATARI800XE`, or `ATARIXEGS`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
 and the CPC model numbers `464`, `664`, and `6128` are also accepted.
@@ -60,6 +63,12 @@ php batoco.php input.bas -m MSX1 -o demo.bas
 
 # Create MSX2 BASIC and use a six-character cassette filename
 php batoco.php input.bas -m MSX2 -n DEMO -o demo-msx2.bas
+
+# Create Atari BASIC Rev. A files for an Atari 400/800
+php batoco.php input.bas -m ATARI400 -o demo-atari.bas
+
+# Select a specific BASIC ROM revision
+php batoco.php input.bas -m ATARIBASICC -o demo-atari-c.bas
 
 # Create audio for a real CPC cassette machine (no CDT conversion needed)
 php batoco.php input.bas -m CPC464 -w -o demo.wav
@@ -201,6 +210,23 @@ The tokenized `.BAS` file is suitable for a disk image; the `.CAS` image is
 loaded with `CLOAD`. `-n` sets the cassette name, which is six characters.
 MSX2+, MSX-DOS extensions, ASCII saves, and waveform audio are not included.
 See [detailed MSX format notes](documentation/MSX-support.md).
+
+## Atari BASIC profiles
+
+Atari output always creates a tokenized `.bas` file and a standard SIO-record
+`.cas` cassette image. `ATARI400` and `ATARI800` select Rev. A; `ATARI600XL`
+selects Rev. B; and `ATARI65XE`, `ATARI130XE`, `ATARI800XE`, and `ATARIXEGS`
+select Rev. C.
+The 800XL shipped with either Rev. B or Rev. C, so select `ATARI800XLB` or
+`ATARI800XLC` explicitly. Selecting `ATARI800XL` without a revision is rejected
+instead of guessing. `ATARIBASICA`, `ATARIBASICB`, and `ATARIBASICC` select a
+revision directly when the computer has a different BASIC cartridge installed.
+
+Atari BASIC revisions use the same token and file layout; the selection records
+the intended ROM profile. The `.cas` image contains standard cassette records,
+not audio. Use `LOAD "C:"` to load it or `RUN "C:"` to load and run it. The
+optional `-n` value is stored as the cassette description. See
+[detailed Atari output and format notes](documentation/Atari-support.md).
 
 Remaining 1980s microcomputer targets follow this order: Atari 8-bit, Acorn,
 Apple, then Oric-1 and Atmos.

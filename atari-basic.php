@@ -7,16 +7,16 @@ function isAtariMachine($machineType)
     return in_array(strtoupper($machineType), array(
         "ATARIBASICA", "ATARIBASICB", "ATARIBASICC",
         "ATARI400", "ATARI800", "ATARI600XL",
-        "ATARI800XL", "ATARI800XLB", "ATARI800XLC", "ATARI65XE", "ATARI130XE", "ATARI800XE"
+        "ATARI800XL", "ATARI800XLB", "ATARI800XLC", "ATARI65XE", "ATARI130XE", "ATARI800XE", "ATARIXEGS"
     ), true);
 }
 
 function atariMachineProfile($machineType)
 {
     $profiles = array(
-        "ATARIBASICA" => array("name" => "Atari BASIC Rev. A", "basic" => "A"),
-        "ATARIBASICB" => array("name" => "Atari BASIC Rev. B", "basic" => "B"),
-        "ATARIBASICC" => array("name" => "Atari BASIC Rev. C", "basic" => "C"),
+        "ATARIBASICA" => array("name" => "Atari BASIC", "basic" => "A"),
+        "ATARIBASICB" => array("name" => "Atari BASIC", "basic" => "B"),
+        "ATARIBASICC" => array("name" => "Atari BASIC", "basic" => "C"),
         "ATARI400" => array("name" => "Atari 400", "basic" => "A"),
         "ATARI800" => array("name" => "Atari 800", "basic" => "A"),
         "ATARI600XL" => array("name" => "Atari 600XL", "basic" => "B"),
@@ -24,7 +24,8 @@ function atariMachineProfile($machineType)
         "ATARI800XLC" => array("name" => "Atari 800XL (Rev. C)", "basic" => "C"),
         "ATARI65XE" => array("name" => "Atari 65XE", "basic" => "C"),
         "ATARI130XE" => array("name" => "Atari 130XE", "basic" => "C"),
-        "ATARI800XE" => array("name" => "Atari 800XE", "basic" => "C")
+        "ATARI800XE" => array("name" => "Atari 800XE", "basic" => "C"),
+        "ATARIXEGS" => array("name" => "Atari XEGS", "basic" => "C")
     );
     $machineType = strtoupper($machineType);
     if($machineType === "ATARI800XL")
@@ -90,11 +91,15 @@ function atariBcdNumber($text, $lineNumber)
         if($absolute < $power)
         {
             $mantissa = (int)floor(($absolute * 1.0e10 / $power) + 0.5);
-            $digits = str_pad((string)$mantissa, 10, "0", STR_PAD_LEFT);
-            if(strlen($digits) > 10)
+            if($mantissa >= 10000000000)
             {
-                $digits = substr($digits, 0, 10);
+                $index++;
+                if($index >= 99)
+                    Error("Atari BASIC line ".$lineNumber." contains a number outside the supported BCD range.");
+                $power = pow(10, 2 * ($index - 49));
+                $mantissa = (int)floor(($absolute * 1.0e10 / $power) + 0.5);
             }
+            $digits = str_pad((string)$mantissa, 10, "0", STR_PAD_LEFT);
             $packed = "";
             for($digit = 0; $digit < 10; $digit += 2)
                 $packed .= chr(((int)$digits[$digit] << 4) | (int)$digits[$digit + 1]);
@@ -107,20 +112,24 @@ function atariBcdNumber($text, $lineNumber)
 function atariVariableIndex(&$variables, $name, $forceArray, $lineNumber)
 {
     $name = strtoupper($name);
+    if(strlen($name) > 120)
+        Error("Atari BASIC line ".$lineNumber." has a variable name longer than 120 characters.");
     if(!isset($variables[$name]))
     {
         if(count($variables) >= 128)
             Error("Atari BASIC line ".$lineNumber." uses more than 128 variables.");
-        $variables[$name] = array("index" => count($variables), "type" => ($forceArray ? "array" : (substr($name, -1) === "$" ? "string" : "scalar")));
+        $isString = substr($name, -1) === "$";
+        $type = $forceArray ? ($isString ? "stringArray" : "array") : ($isString ? "string" : "scalar");
+        $variables[$name] = array("index" => count($variables), "type" => $type);
     }
     elseif($forceArray)
     {
-        $variables[$name]["type"] = "array";
+        $variables[$name]["type"] = substr($name, -1) === "$" ? "stringArray" : "array";
     }
     return $variables[$name]["index"];
 }
 
-function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray = false, $lineReference = null)
+function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray = false, $lineReference = null, $assignmentEquals = false)
 {
     $operators = atariOperandTokens();
     $keywords = array_keys($operators);
@@ -208,7 +217,7 @@ function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray 
                 if(strncasecmp(substr($remaining, 0, strlen($keyword)), $keyword, strlen($keyword)) !== 0)
                     continue;
                 $next = substr($remaining, strlen($keyword), 1);
-                if(preg_match('/^[A-Za-z0-9$]/', $next))
+                if(preg_match('/^[A-Za-z$]/', $next))
                     continue;
                 $matched = $keyword;
                 break;
@@ -231,7 +240,7 @@ function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray 
                 if(strncasecmp(substr($remaining, 0, strlen($keyword)), $keyword, strlen($keyword)) !== 0)
                     continue;
                 $next = substr($remaining, strlen($keyword), 1);
-                if(preg_match('/^[A-Za-z0-9$]/', $next))
+                if(preg_match('/^[A-Za-z$]/', $next))
                     continue;
                 $matched = $keyword;
                 break;
@@ -258,18 +267,29 @@ function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray 
         $matched = null;
         foreach($keywords as $keyword)
         {
-            if(strlen($keyword) <= 1 || strncasecmp(substr($source, $position, strlen($keyword)), $keyword, strlen($keyword)) !== 0)
+            if(strncasecmp(substr($source, $position, strlen($keyword)), $keyword, strlen($keyword)) !== 0)
                 continue;
-            $previous = $position > 0 ? $source[$position - 1] : "";
-            $next = substr($source, $position + strlen($keyword), 1);
-            if(preg_match('/^[A-Za-z0-9$]/', $previous) || preg_match('/^[A-Za-z0-9$]/', $next))
-                continue;
+            if(preg_match('/^[A-Za-z]/', $keyword))
+            {
+                if(strlen($keyword) <= 1)
+                    continue;
+                $previous = $position > 0 ? $source[$position - 1] : "";
+                $next = substr($source, $position + strlen($keyword), 1);
+                if(preg_match('/^[A-Za-z$]/', $previous) || preg_match('/^[A-Za-z$]/', $next))
+                    continue;
+            }
             $matched = $keyword;
             break;
         }
         if($matched !== null)
         {
-            $output .= chr($operators[$matched]);
+            $token = $operators[$matched];
+            if($matched === "=" && $assignmentEquals)
+            {
+                $token = 0x2D;
+                $assignmentEquals = false;
+            }
+            $output .= chr($token);
             $position += strlen($matched);
             if(in_array($matched, array("GOTO", "GOSUB", "THEN"), true))
                 $lineReference = $matched === "GOSUB" ? 0x18 : 0x17;
@@ -286,12 +306,13 @@ function atariTokenizeExpression($source, $lineNumber, &$variables, $forceArray 
             continue;
         }
 
-        $output .= $character;
-        if(!ctype_space($character) && $character !== ",")
-            $lineReference = null;
-        elseif($character === "," && $lineReference !== null)
-            $lineReference = $lineReference;
-        $position++;
+        if(ctype_space($character))
+        {
+            $output .= $character;
+            $position++;
+            continue;
+        }
+        Error("Atari BASIC line ".$lineNumber." contains an unsupported character: ".$character.".");
     }
     return $output;
 }
@@ -349,7 +370,7 @@ function atariTokenizeStatement($source, $lineNumber, &$variables)
         if(strncasecmp(substr($source, 0, strlen($keyword)), $keyword, strlen($keyword)) !== 0)
             continue;
         $next = substr($source, strlen($keyword), 1);
-        if(preg_match('/^[A-Za-z0-9$]/', $next))
+        if(preg_match('/^[A-Za-z$]/', $next))
             continue;
         $command = $keyword;
         $remainder = ltrim(substr($source, strlen($keyword)));
@@ -359,7 +380,7 @@ function atariTokenizeStatement($source, $lineNumber, &$variables)
     if($command === null)
     {
         $commandToken = 0x36; // Implied LET.
-        $body = atariTokenizeExpression($source, $lineNumber, $variables);
+        $body = atariTokenizeExpression($source, $lineNumber, $variables, false, null, true);
     }
     else
     {
@@ -383,7 +404,8 @@ function atariTokenizeStatement($source, $lineNumber, &$variables)
             $forceArray = $command === "DIM";
             $lineReference = in_array($command, array("GOTO", "GO TO"), true) ? 0x17
                 : ($command === "GOSUB" ? 0x18 : (in_array($command, array("RESTORE", "RUN", "LIST", "ENTER"), true) ? 0x17 : null));
-            $body = atariTokenizeExpression($remainder, $lineNumber, $variables, $forceArray, $lineReference);
+            $assignmentEquals = in_array($command, array("LET", "FOR"), true);
+            $body = atariTokenizeExpression($remainder, $lineNumber, $variables, $forceArray, $lineReference, $assignmentEquals);
         }
     }
 
@@ -433,11 +455,13 @@ function atariBuildVariableTables($variables)
     $vvt = "";
     foreach($variables as $name => $variable)
     {
-        $vntName = $variable["type"] === "array" ? $name."(" : $name;
+        $isArray = in_array($variable["type"], array("array", "stringArray"), true);
+        $vntName = $isArray ? $name."(" : $name;
         if($vntName === "")
             continue;
         $vnt .= substr($vntName, 0, -1).chr(ord(substr($vntName, -1)) | 0x80);
-        $type = $variable["type"] === "string" ? 0x80 : ($variable["type"] === "array" ? 0x40 : 0x00);
+        $type = in_array($variable["type"], array("string", "stringArray"), true)
+            ? 0x80 : ($variable["type"] === "array" ? 0x40 : 0x00);
         $vvt .= chr($type).chr($variable["index"]).str_repeat("\0", 6);
     }
     return array($vnt."\0", $vvt);
@@ -446,7 +470,7 @@ function atariBuildVariableTables($variables)
 function atariEncodeBasFile($program, $variables)
 {
     list($vnt, $vvt) = atariBuildVariableTables($variables);
-    $immediateLine = "\x00\x80\x06\x06\x34\x16"; // 32768 CSAVE
+    $immediateLine = "\x00\x80\x0A\x0A\x19\x0F"."C:\x9B\x16"; // 32768 SAVE "C:"
     $tokenArea = $program.$immediateLine;
     $vntAddress = 0x100;
     $vnteAddress = $vntAddress + strlen($vnt) - 1;
@@ -454,7 +478,7 @@ function atariEncodeBasFile($program, $variables)
     $statementAddress = $vvtAddress + strlen($vvt);
     $stmcAddress = $statementAddress + strlen($tokenArea) - strlen($immediateLine);
     $starpAddress = $statementAddress + strlen($tokenArea);
-    if($starpAddress > 0x9500)
+    if($starpAddress > 0xA000)
         Error("Atari BASIC program and variable tables exceed the supported memory area.");
     $header = pack("v7", 0, $vntAddress, $vnteAddress, $vvtAddress, $statementAddress, $stmcAddress, $starpAddress);
     return $header.$vnt.$vvt.$tokenArea;
@@ -519,7 +543,7 @@ function writeAtariOutputs($basicLines, &$parseOptions)
 
     $profile = atariMachineProfile($parseOptions->machineType);
     if($parseOptions->verboseMode)
-        echo "Using ".$profile["name"].PHP_EOL;
+        echo "Using Atari BASIC Rev. ".$profile["basic"]." for ".$profile["name"].PHP_EOL;
 
     $variables = array();
     $program = atariEncodeProgramLines($basicLines, $variables);
