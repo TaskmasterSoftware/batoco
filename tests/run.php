@@ -66,6 +66,130 @@ $checkFileHash = function ($filename, $expectedHash) use ($work, $check) {
     return $contents;
 };
 
+$checkD64Bam = function ($disk, $label) use ($check) {
+    $errors = array();
+    $sectorsInTrack = function ($track) {
+        if ($track <= 17) return 21;
+        if ($track <= 24) return 19;
+        if ($track <= 30) return 18;
+        return 17;
+    };
+    $sectorOffset = function ($track, $sector) use ($sectorsInTrack) {
+        $precedingSectors = 0;
+        for ($currentTrack = 1; $currentTrack < $track; $currentTrack++) {
+            $precedingSectors += $sectorsInTrack($currentTrack);
+        }
+        return ($precedingSectors + $sector) * 256;
+    };
+    $expectedSize = 174848;
+    if (strlen($disk) !== $expectedSize) {
+        $check(false, $label . ' BAM check requires a standard 35-track D64 image');
+        return;
+    }
+
+    $bamOffset = $sectorOffset(18, 0);
+    $directoryOffset = $sectorOffset(18, 1);
+    if (ord($disk[$bamOffset]) !== 18 || ord($disk[$bamOffset + 1]) !== 1 || ord($disk[$bamOffset + 2]) !== 0x41) {
+        $errors[] = 'invalid BAM header or DOS marker';
+    }
+
+    $allocated = array();
+    $markAllocated = function ($track, $sector, $description) use (&$allocated, &$errors) {
+        $key = $track . ':' . $sector;
+        if (isset($allocated[$key])) {
+            $errors[] = $description . ' overlaps another allocated sector';
+        }
+        $allocated[$key] = true;
+    };
+    $markAllocated(18, 0, 'BAM sector');
+    $markAllocated(18, 1, 'directory sector');
+
+    $fileCount = 0;
+    for ($entryOffset = $directoryOffset; $entryOffset + 32 <= $directoryOffset + 256; $entryOffset += 32) {
+        $entryType = ord($disk[$entryOffset + 2]);
+        if ($entryType === 0) {
+            continue;
+        }
+        if (($entryType & 0x07) !== 2) {
+            $errors[] = 'directory contains a non-PRG entry';
+            continue;
+        }
+        $fileCount++;
+        $track = ord($disk[$entryOffset + 3]);
+        $sector = ord($disk[$entryOffset + 4]);
+        $seen = array();
+        $chainLength = 0;
+        while ($track !== 0) {
+            if ($track < 1 || $track > 35 || $sector >= $sectorsInTrack($track)) {
+                $errors[] = 'file chain points outside the disk';
+                break;
+            }
+            $key = $track . ':' . $sector;
+            if (isset($seen[$key])) {
+                $errors[] = 'file chain contains a cycle';
+                break;
+            }
+            $seen[$key] = true;
+            $markAllocated($track, $sector, 'file chain');
+            $chainLength++;
+            $offset = $sectorOffset($track, $sector);
+            $nextTrack = ord($disk[$offset]);
+            $nextSector = ord($disk[$offset + 1]);
+            if ($nextTrack !== 0 && ($nextTrack > 35 || $nextSector >= $sectorsInTrack($nextTrack))) {
+                $errors[] = 'file chain link points outside the disk';
+                break;
+            }
+            $track = $nextTrack;
+            $sector = $nextSector;
+            if ($chainLength > 683) {
+                $errors[] = 'file chain exceeds the disk capacity';
+                break;
+            }
+        }
+        $recordedBlocks = unpack('vvalue', substr($disk, $entryOffset + 30, 2));
+        if ($recordedBlocks['value'] !== $chainLength) {
+            $errors[] = 'directory block count does not match the file chain';
+        }
+    }
+    if ($fileCount !== 1) {
+        $errors[] = 'expected exactly one PRG directory entry';
+    }
+
+    for ($track = 1; $track <= 35; $track++) {
+        $sectors = $sectorsInTrack($track);
+        $bamEntry = $bamOffset + 4 * $track;
+        $recordedFree = ord($disk[$bamEntry]);
+        $actualFree = 0;
+        $expectedFree = 0;
+        for ($sector = 0; $sector < 24; $sector++) {
+            $byte = ord($disk[$bamEntry + 1 + intdiv($sector, 8)]);
+            $isMarkedFree = (($byte >> ($sector % 8)) & 1) === 1;
+            $shouldBeFree = $sector < $sectors && !isset($allocated[$track . ':' . $sector]);
+            if ($sector < $sectors) {
+                if ($shouldBeFree) {
+                    $expectedFree++;
+                }
+                if ($isMarkedFree) {
+                    $actualFree++;
+                }
+            }
+            if ($isMarkedFree !== $shouldBeFree) {
+                $errors[] = 'track ' . $track . ' sector ' . $sector . ' has an incorrect BAM bit';
+                break;
+            }
+        }
+        if ($recordedFree !== $expectedFree || $recordedFree !== $actualFree) {
+            $errors[] = 'track ' . $track . ' free-sector count does not match its bitmap';
+        }
+    }
+
+    $check(
+        count($errors) === 0,
+        $label . ' BAM marks every file, directory and BAM sector unavailable and matches all per-track free counts and bits'
+            . (count($errors) === 0 ? '' : ' (' . implode('; ', array_slice(array_unique($errors), 0, 5)) . ')')
+    );
+};
+
 $readUef = function ($filename) use ($work) {
     $path = $work . DIRECTORY_SEPARATOR . $filename;
     if (!is_file($path)) {
@@ -151,9 +275,343 @@ $inspectBbcBlock = function ($block) use ($crc16) {
     );
 };
 
+$inspectAtomBlock = function ($headerChunk, $programChunk, $checksumChunk) {
+    if(substr($headerChunk, 0, 3) !== "\x08N\xFF"
+        || substr($programChunk, 0, 3) !== "\x08N\xFF"
+        || substr($checksumChunk, 0, 3) !== "\x08N\xFF") {
+        return array('valid' => false);
+    }
+
+    $header = substr($headerChunk, 3);
+    $program = substr($programChunk, 3);
+    $checksumData = substr($checksumChunk, 3);
+    $nameEnd = strpos($header, "\x0D", 4);
+    if($nameEnd === false || strlen($header) < $nameEnd + 9 || strlen($checksumData) !== 1)
+        return array('valid' => false);
+
+    $fields = unpack('Cflags/nblock/ClengthM1/nexec/nload', substr($header, $nameEnd + 1, 8));
+    return array(
+        'valid' => ord($checksumData[0]) === (array_sum(unpack('C*', $header.$program)) & 0xFF),
+        'name' => substr($header, 4, $nameEnd - 4),
+        'flags' => $fields['flags'],
+        'block' => $fields['block'],
+        'length' => $fields['lengthM1'] + 1,
+        'exec' => $fields['exec'],
+        'load' => $fields['load'],
+        'data' => $program
+    );
+};
+
 try {
     $check($crc16('123456789') === 0x31C3, 'BBC cassette CRC matches the XMODEM check value');
     $input = $writeFixture('sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
+
+    $msxInput = $writeFixture('msx-sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
+    $msxExpected = "\xFF"
+        . pack('v', 0x800C) . pack('v', 10) . "\x91 \x22HI\x22\x00"
+        . pack('v', 0x8016) . pack('v', 20) . "\x89 \x0E\x0A\x00\x00"
+        . "\x00\x00";
+    foreach (array('MSX1' => '1.0', 'MSX2' => '2.0') as $machine => $version) {
+        $base = strtolower($machine) . '-sample';
+        $result = $run(array($msxInput, '-m', $machine, '-o', $base . '.bas'), $work);
+        $check($result['status'] === 0, $machine . ' BASIC ' . $version . ' creates both MSX outputs');
+        $basPath = $work . DIRECTORY_SEPARATOR . $base . '.bas';
+        $casPath = $work . DIRECTORY_SEPARATOR . $base . '.cas';
+        $bas = is_file($basPath) ? file_get_contents($basPath) : '';
+        $cas = is_file($casPath) ? file_get_contents($casPath) : '';
+        $check($bas === $msxExpected, $machine . ' writes linked tokenized BASIC lines and an end marker');
+        $sync = "\x1F\xA6\xDE\xBA\xCC\x13\x7D\x74";
+        $casName = strtoupper(substr($machine . '-sample', 0, 6));
+        $casHeader = $sync . str_repeat("\xD3", 10) . $casName;
+        $casHeader = str_pad($casHeader, 24, " ");
+        $check(
+            $cas !== ''
+                && substr($cas, 0, 32) === substr($casHeader, 0, 24) . $sync
+                && substr($cas, 32) === substr($msxExpected, 1) . str_repeat("\0", 7),
+            $machine . ' CAS has a BASIC file header, token stream, and seven-byte trailer'
+        );
+    }
+
+    $msxNumbers = $writeFixture(
+        'msx-numbers.bas',
+        "10 PRINT 9,10,255,256,1.5,&H2A,&O17\n20 IF A=1 THEN 30 ELSE 40\n"
+    );
+    $result = $run(array($msxNumbers, '-m', 'MSX1', '-o', 'msx-numbers.bas'), $work);
+    $msxNumberProgram = is_file($work . DIRECTORY_SEPARATOR . 'msx-numbers.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'msx-numbers.bas')
+        : '';
+    $check($result['status'] === 0, 'MSX BASIC tokenizes numeric constants and branch targets');
+    $check(
+        strpos($msxNumberProgram, "\x91 \x1A,\x0F\x0A,\x0F\xFF,\x1C\x00\x01,\x1D\x41\x15\x00\x00,\x0C\x2A\x00,\x0B\x0F\x00") !== false,
+        'MSX BASIC uses native small, integer, BCD, hexadecimal, and octal encodings'
+    );
+    $check(
+        strpos($msxNumberProgram, "\x8B A\xEF\x12 \xDA\x20\x0E\x1E\x00\x20\x3A\xA1\x20\x0E\x28\x00") !== false,
+        'MSX BASIC encodes THEN and ELSE line references'
+    );
+
+    $msx2Feature = $writeFixture('msx2-feature.bas', "10 COPY SCREEN\n");
+    $result = $run(array($msx2Feature, '-m', 'MSX2', '-o', 'msx2-feature-output.bas'), $work);
+    $check($result['status'] === 0, 'MSX2 BASIC accepts its COPY command');
+    $result = $run(array($msx2Feature, '-m', 'MSX1', '-o', 'msx1-invalid.bas'), $work);
+    $check($result['status'] === 2, 'MSX1 BASIC rejects MSX2-only commands');
+    $check(
+        strpos($result['output'], 'MSX2-only') !== false,
+        'MSX1 rejection explains that the BASIC feature needs MSX2'
+    );
+    $check(
+        !file_exists($work . DIRECTORY_SEPARATOR . 'msx1-invalid.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'msx1-invalid.cas'),
+        'MSX1 rejection writes neither output file'
+    );
+
+    $result = $run(array($msxInput, '-m', 'MSX', '-n', 'LONGNAME', '-o', 'msx-custom.cas'), $work);
+    $customMsxCas = is_file($work . DIRECTORY_SEPARATOR . 'msx-custom.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'msx-custom.cas')
+        : '';
+    $check($result['status'] === 0, 'MSX shorthand and custom tape names are accepted');
+    $check(
+        $customMsxCas !== ''
+            && substr($customMsxCas, 18, 6) === 'LONGNA'
+            && is_file($work . DIRECTORY_SEPARATOR . 'msx-custom.bas'),
+        'MSX tape names are limited to six characters and both files share a basename'
+    );
+
+    foreach (array(array('-r'), array('-3'), array('-z'), array('-w'), array('-f')) as $options) {
+        $result = $run(array_merge(array($msxInput, '-m', 'MSX1', '-o', 'invalid-msx.bas'), $options), $work);
+        $check(
+            $result['status'] === 2
+                && !file_exists($work . DIRECTORY_SEPARATOR . 'invalid-msx.bas')
+                && !file_exists($work . DIRECTORY_SEPARATOR . 'invalid-msx.cas'),
+            'Unsupported MSX output options fail without writing files: ' . implode(' ', $options)
+        );
+    }
+
+    $atariInput = $writeFixture(
+        'atari-basic-sample.bas',
+        "10 A=10:PRINT \"HI\";A\n20 GOTO 10\n30 END\n"
+    );
+    $atariOutputs = array();
+    foreach (array(
+        'ATARIBASICA' => 'A',
+        'ATARIBASICB' => 'B',
+        'ATARIBASICC' => 'C'
+    ) as $machine => $revision) {
+        $base = 'atari-rev-' . strtolower($revision);
+        $result = $run(array($atariInput, '-m', $machine, '-v', '-o', $base . '.bas'), $work);
+        $basPath = $work . DIRECTORY_SEPARATOR . $base . '.bas';
+        $casPath = $work . DIRECTORY_SEPARATOR . $base . '.cas';
+        $bas = is_file($basPath) ? file_get_contents($basPath) : '';
+        $cas = is_file($casPath) ? file_get_contents($casPath) : '';
+        $check($result['status'] === 0, 'Atari BASIC Revision ' . $revision . ' conversion succeeds');
+        $check(strpos($result['output'], 'Atari BASIC Rev. ' . $revision) !== false,
+            'Atari BASIC Revision ' . $revision . ' profile is selected');
+        $check($bas !== '' && $cas !== '', 'Atari Revision ' . $revision . ' creates .BAS and .CAS files');
+        $atariOutputs[$revision] = array('bas' => $bas, 'cas' => $cas);
+    }
+
+    $atariBas = $atariOutputs['A']['bas'];
+    $atariHeader = strlen($atariBas) >= 14 ? unpack('v7', substr($atariBas, 0, 14)) : array();
+    $atariVntLength = isset($atariHeader[3], $atariHeader[2]) ? $atariHeader[3] - $atariHeader[2] + 1 : 0;
+    $atariVnt = $atariVntLength > 0 ? substr($atariBas, 14, $atariVntLength) : '';
+    $atariVvtOffset = 14 + $atariVntLength;
+    $atariProgramOffset = $atariVvtOffset + 8;
+    $atariProgram = $atariProgramOffset <= strlen($atariBas) ? substr($atariBas, $atariProgramOffset) : '';
+    $check(
+        isset($atariHeader[1], $atariHeader[2], $atariHeader[3], $atariHeader[4], $atariHeader[5], $atariHeader[6], $atariHeader[7])
+            && $atariHeader[1] === 0 && $atariHeader[2] === 0x100
+            && $atariHeader[4] === $atariHeader[2] + $atariVntLength
+            && $atariHeader[5] === $atariHeader[4] + 8
+            && $atariHeader[6] < $atariHeader[7]
+            && substr($atariBas, -10) === "\x00\x80\x0A\x0A\x19\x0F"."C:\x9B\x16",
+        'Atari .BAS contains consistent memory pointers and a variable table'
+    );
+    $check($atariVnt === "\xC1\0", 'Atari .BAS stores the variable name table in native form');
+    $check(
+        substr($atariBas, $atariVvtOffset, 8) === "\0\0".str_repeat("\0", 6),
+        'Atari .BAS stores an initialized scalar variable entry'
+    );
+    $check(
+        strpos($atariProgram, "\x36\x80\x2D\x0E\x40\x10\x00\x00\x00\x00\x14") !== false
+            && strpos($atariProgram, "\x20\x0FHI\x9B\x15\x80\x16") !== false
+            && strpos($atariProgram, "\x0A\x17\x0A\x00") !== false,
+        'Atari .BAS encodes implied LET, PRINT, strings, and line references'
+    );
+    $check(
+        $atariOutputs['A']['bas'] === $atariOutputs['B']['bas']
+            && $atariOutputs['B']['bas'] === $atariOutputs['C']['bas'],
+        'Atari BASIC revisions share the documented token and file layout'
+    );
+
+    $parseAtariCas = function ($cas) {
+        $chunks = array();
+        $offset = 0;
+        while($offset + 8 <= strlen($cas))
+        {
+            $type = substr($cas, $offset, 4);
+            $header = unpack('vlength/vaux', substr($cas, $offset + 4, 4));
+            $length = $header['length'];
+            if($offset + 8 + $length > strlen($cas))
+                return array();
+            $chunks[] = array(
+                'type' => $type,
+                'aux' => $header['aux'],
+                'data' => substr($cas, $offset + 8, $length)
+            );
+            $offset += 8 + $length;
+        }
+        return $offset === strlen($cas) ? $chunks : array();
+    };
+    $atariCasChunks = $parseAtariCas($atariOutputs['A']['cas']);
+    $atariCasRecords = array_values(array_filter($atariCasChunks, function ($chunk) {
+        return $chunk['type'] === 'data';
+    }));
+    $atariRestored = '';
+    $atariChecksumsValid = true;
+    foreach ($atariCasRecords as $recordChunk) {
+        $record = $recordChunk['data'];
+        if (strlen($record) !== 132 || substr($record, 0, 2) !== "\x55\x55") {
+            $atariChecksumsValid = false;
+            continue;
+        }
+        $checksum = 0;
+        for ($index = 0; $index < 131; $index++)
+            $checksum += ord($record[$index]);
+        while ($checksum > 0xFF)
+            $checksum = ($checksum & 0xFF) + ($checksum >> 8);
+        $atariChecksumsValid = $atariChecksumsValid && ord($record[131]) === $checksum;
+        if ($record[2] === "\xFA")
+            $atariRestored .= substr($record, 3, ord($record[130]));
+        elseif ($record[2] === "\xFC")
+            $atariRestored .= substr($record, 3, 128);
+    }
+    $check(
+        count($atariCasChunks) >= 4
+            && $atariCasChunks[0]['type'] === 'FUJI'
+            && $atariCasChunks[1]['type'] === 'baud'
+            && $atariCasChunks[1]['aux'] === 600
+            && $atariCasRecords[0]['aux'] === 20000,
+        'Atari .CAS uses a tape description, 600-baud setting, and cassette lead-in'
+    );
+    $check(
+        count($atariCasRecords) >= 2
+            && $atariCasRecords[count($atariCasRecords) - 1]['data'][2] === "\xFE"
+            && $atariChecksumsValid,
+        'Atari .CAS contains valid checksummed data and EOF records'
+    );
+    $check($atariRestored === $atariOutputs['A']['bas'],
+        'Atari .CAS records reconstruct the complete tokenized .BAS file');
+
+    $largeAtariInput = $writeFixture(
+        'atari-large-cassette.bas',
+        "10 REM " . str_repeat('A', 120) . "\n20 REM " . str_repeat('B', 120) . "\n"
+    );
+    $result = $run(array($largeAtariInput, '-m', 'ATARIBASICC', '-o', 'atari-large-cassette.bas'), $work);
+    $largeAtariBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.bas') : '';
+    $largeAtariCas = is_file($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-large-cassette.cas') : '';
+    $largeAtariChunks = $parseAtariCas($largeAtariCas);
+    $largeAtariRecords = array_values(array_filter($largeAtariChunks, function ($chunk) {
+        return $chunk['type'] === 'data';
+    }));
+    $largeAtariFlags = array_map(function ($chunk) {
+        return ord($chunk['data'][2]);
+    }, $largeAtariRecords);
+    $check($result['status'] === 0 && strlen($largeAtariBas) > 256,
+        'Atari BASIC creates a multi-record cassette for a larger program');
+    $check(
+        in_array(0xFC, $largeAtariFlags, true)
+            && in_array(0xFA, $largeAtariFlags, true)
+            && end($largeAtariFlags) === 0xFE,
+        'Atari .CAS marks full, partial, and EOF records correctly'
+    );
+
+    $atariArrayInput = $writeFixture('atari-array.bas', "10 DIM A(5),B$(3)\n20 A(1)=2:B$(1)=\"X\"\n");
+    $result = $run(array($atariArrayInput, '-m', 'ATARIBASICB', '-o', 'atari-array.bas'), $work);
+    $atariArrayBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-array.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-array.bas') : '';
+    $atariArrayHeader = strlen($atariArrayBas) >= 14 ? unpack('v7', substr($atariArrayBas, 0, 14)) : array();
+    $atariArrayVntLength = isset($atariArrayHeader[3], $atariArrayHeader[2])
+        ? $atariArrayHeader[3] - $atariArrayHeader[2] + 1 : 0;
+    $atariArrayVnt = $atariArrayVntLength > 0 ? substr($atariArrayBas, 14, $atariArrayVntLength) : '';
+    $atariArrayVvtOffset = 14 + $atariArrayVntLength;
+    $check(
+        $result['status'] === 0 && $atariArrayVnt === "\x41\xA8\x42\x24\xA8\0"
+            && substr($atariArrayBas, $atariArrayVvtOffset, 16)
+                === "\x40\0".str_repeat("\0", 6)."\x80\x01".str_repeat("\0", 6),
+        'Atari BASIC DIM statements create native numeric and string-array entries'
+    );
+
+    foreach (array(
+        'ATARI400' => 'Rev. A',
+        'ATARI800' => 'Rev. A',
+        'ATARI600XL' => 'Rev. B',
+        'ATARI800XLB' => 'Rev. B',
+        'ATARI800XLC' => 'Rev. C',
+        'ATARI65XE' => 'Rev. C',
+        'ATARI130XE' => 'Rev. C',
+        'ATARI800XE' => 'Rev. C',
+        'ATARIXEGS' => 'Rev. C'
+    ) as $machine => $version) {
+        $result = $run(array($atariInput, '-m', $machine, '-v', '-o', 'atari-machine-alias.bas'), $work);
+        $check($result['status'] === 0 && strpos($result['output'], $version) !== false,
+            $machine . ' selects its model-default Atari BASIC revision');
+    }
+
+    $atariCompactInput = $writeFixture(
+        'atari-compact-statements.bas',
+        "10 TOTAL=99.9999999999:GOTO20\n20 PRINT TOTAL\n"
+    );
+    $result = $run(array($atariCompactInput, '-m', 'ATARIBASICA', '-o', 'atari-compact-statements.bas'), $work);
+    $compactBas = is_file($work . DIRECTORY_SEPARATOR . 'atari-compact-statements.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-compact-statements.bas') : '';
+    $compactHeader = strlen($compactBas) >= 14 ? unpack('v7', substr($compactBas, 0, 14)) : array();
+    $compactVntLength = isset($compactHeader[3], $compactHeader[2])
+        ? $compactHeader[3] - $compactHeader[2] + 1 : 0;
+    $compactProgramOffset = 14 + $compactVntLength + 8;
+    $compactProgram = substr($compactBas, $compactProgramOffset);
+    $check(
+        $result['status'] === 0
+            && substr($compactBas, 14, $compactVntLength) === "TOTA\xCC\0"
+            && strpos($compactProgram, "\x0E\x41\x01\0\0\0\0") !== false
+            && strpos($compactProgram, "\x0A\x17\x14\0") !== false,
+        'Atari tokenization handles compact GOTO, keyword-like names, and rounded BCD numbers'
+    );
+
+    $result = $run(
+        array($atariInput, '-m', 'ATARIBASICA', '-n', 'CUSTOM TAPE', '-o', 'atari-custom-name.bas'),
+        $work
+    );
+    $customAtariCas = is_file($work . DIRECTORY_SEPARATOR . 'atari-custom-name.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atari-custom-name.cas') : '';
+    $customAtariChunks = $parseAtariCas($customAtariCas);
+    $check(
+        $result['status'] === 0 && isset($customAtariChunks[0])
+            && $customAtariChunks[0]['type'] === 'FUJI'
+            && $customAtariChunks[0]['data'] === 'CUSTOM TAPE',
+        'Atari -n sets the cassette description in the CAS file'
+    );
+
+    $unsupportedAtariInput = $writeFixture('atari-unsupported-character.bas', "10 PRINT @\n");
+    $result = $run(
+        array($unsupportedAtariInput, '-m', 'ATARIBASICA', '-o', 'unsupported-char-output.bas'),
+        $work
+    );
+    $check(
+        $result['status'] === 2
+            && strpos($result['output'], 'unsupported character') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'unsupported-char-output.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'unsupported-char-output.cas'),
+        'Atari BASIC rejects unsupported syntax instead of writing invalid token bytes'
+    );
+
+    $result = $run(array($atariInput, '-m', 'ATARI800XL', '-o', 'ambiguous-atari.bas'), $work);
+    $check($result['status'] === 2
+        && strpos($result['output'], 'choose ATARI800XLB or ATARI800XLC') !== false
+        && !file_exists($work . DIRECTORY_SEPARATOR . 'ambiguous-atari.bas')
+        && !file_exists($work . DIRECTORY_SEPARATOR . 'ambiguous-atari.cas'),
+        'Ambiguous Atari 800XL revisions are rejected before output is written');
 
     $result = $run(array($input, '-m', 'SPECTRUM', '-o', 'spectrum.tap'), $work);
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
@@ -172,6 +630,8 @@ try {
     $wavPath = $work . DIRECTORY_SEPARATOR . 'spectrum.wav';
     $wav = is_file($wavPath) ? file_get_contents($wavPath) : '';
     $check($wav !== '', 'Spectrum WAV file was created');
+    $check(hash('sha256', $wav) === '153f624acf36d93ead93e71bb130dcb3d420fbe34b11a600ca809826900eebf5',
+        'Spectrum WAV remains byte-identical to its pre-CPC-audio baseline');
     if ($wav !== '') {
         $check(substr($wav, 0, 4) === 'RIFF' && substr($wav, 8, 8) === "WAVEfmt ", 'WAV has a RIFF/WAVE header');
         $check(substr($wav, 36, 4) === 'data', 'WAV contains a data chunk');
@@ -188,6 +648,23 @@ try {
         $check(strpos($prg, "\x99\x20\x22HI\x22\x00") !== false, 'PRINT is tokenized in the first C64 line');
         $check(strpos($prg, "\x89\x20\x31\x30\x00") !== false, 'GOTO is tokenized in the second C64 line');
         $check(substr($prg, -2) === "\x00\x00", 'C64 PRG has its end-of-program marker');
+    }
+
+    $c64ControlFlowInput = $writeFixture(
+        'c64-control-flow.bas',
+        "10 A=1\n20 IF A=1 THEN 50\n30 GOTO 60\n40 FOR I=1 TO 3\n50 NEXT I\n60 END\n"
+    );
+    $result = $run(array($c64ControlFlowInput, '-m', 'C64', '-o', 'c64-control-flow.prg'), $work);
+    $check($result['status'] === 0, 'C64 control-flow fixture converts to a PRG');
+    $controlFlowPrgPath = $work . DIRECTORY_SEPARATOR . 'c64-control-flow.prg';
+    $controlFlowPrg = is_file($controlFlowPrgPath) ? file_get_contents($controlFlowPrgPath) : '';
+    $check($controlFlowPrg !== '', 'C64 control-flow fixture was created');
+    if ($controlFlowPrg !== '') {
+        $check(strpos($controlFlowPrg, "\x89") !== false, 'C64 control-flow fixture includes the GOTO token');
+        $check(strpos($controlFlowPrg, "\x8B") !== false, 'C64 control-flow fixture includes the IF token');
+        $check(strpos($controlFlowPrg, "\xA7") !== false, 'C64 control-flow fixture includes the THEN token');
+        $check(strpos($controlFlowPrg, "\x81") !== false, 'C64 control-flow fixture includes the FOR token');
+        $check(strpos($controlFlowPrg, "\x82") !== false, 'C64 control-flow fixture includes the NEXT token');
     }
 
     $commodoreLoads = array(
@@ -305,6 +782,101 @@ try {
         }
     }
 
+    // Inspect the on-disk structures independently of the exporter.
+    $inspectCpcDisk = function ($disk, $expectedFile, $name) use ($check) {
+        $check(strlen($disk) === 194816, 'CPC DSK has standard 40-track single-sided size');
+        $check(substr($disk, 0, 34) === str_pad("MV - CPCEMU Disk-File\r\nDisk-Info\r\n", 34, "\0"), 'CPC DSK has the standard disk signature');
+        $check(substr($disk, 48, 4) === pack('CCv', 40, 1, 4864), 'CPC DSK declares its geometry and track size');
+        $data = '';
+        $tracksValid = true;
+        for ($track = 0; $track < 40; $track++) {
+            $start = 256 + $track * 4864;
+            $info = substr($disk, $start, 256);
+            $tracksValid = $tracksValid
+                && substr($info, 0, 12) === "Track-Info\r\n"
+                && substr($info, 16, 8) === pack('C8', $track, 0, 0, 0, 2, 9, 0x4E, 0xE5);
+            for ($sector = 0; $sector < 9; $sector++) {
+                $tracksValid = $tracksValid
+                    && substr($info, 24 + $sector * 8, 8) === pack('C8', $track, 0, 0xC1 + $sector, 2, 0, 0, 0, 0);
+            }
+            $data .= substr($disk, $start + 256, 4608);
+        }
+        $check($tracksValid, 'CPC DSK describes every track and DATA-format sector correctly');
+        $recovered = '';
+        $allocated = array();
+        $extents = (int)ceil(strlen($expectedFile) / 16384);
+        $entriesValid = true;
+        for ($extent = 0; $extent < $extents; $extent++) {
+            $entry = substr($data, $extent * 32, 32);
+            $length = min(16384, strlen($expectedFile) - $extent * 16384);
+            $entriesValid = $entriesValid
+                && substr($entry, 0, 12) === "\0".$name.'BAS'
+                && substr($entry, 12, 4) === pack('C4', $extent, 0, 0, (int)ceil($length / 128));
+            $extentData = '';
+            for ($slot = 0; $slot < 16; $slot++) {
+                $block = ord($entry[16 + $slot]);
+                if ($slot < (int)ceil($length / 1024)) {
+                    $entriesValid = $entriesValid && $block >= 2 && $block < 180 && !isset($allocated[$block]);
+                    $allocated[$block] = true;
+                    $extentData .= substr($data, $block * 1024, 1024);
+                } else {
+                    $entriesValid = $entriesValid && $block === 0;
+                }
+            }
+            $recovered .= substr($extentData, 0, $length);
+        }
+        $check($entriesValid, 'CPC DSK directory has valid names, extents, record counts and unique allocation blocks');
+        $check(substr($data, $extents * 32, 2048 - $extents * 32) === str_repeat("\xE5", 2048 - $extents * 32), 'CPC DSK leaves unused directory entries marked deleted');
+        $check($recovered === $expectedFile, 'CPC DSK file exactly matches ordinary AMSDOS output including its header');
+        $check(substr($recovered, 1, 11) === $name.'BAS', 'CPC DSK directory filename matches its AMSDOS header');
+    };
+    foreach (array('CPC464', 'CPC664', 'CPC6128') as $machine) {
+        $stem = 'disk-'.$machine;
+        $result = $run(array($cpcSample, '-m', $machine, '-o', $stem.'.bas'), $work);
+        $ordinary = file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.bas');
+        $result = $run(array($cpcSample, '-m', $machine, '-dsk', '-o', $stem.'.dsk'), $work);
+        $check($result['status'] === 0, $machine.' supports opt-in DSK output');
+        $disk = file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.dsk');
+        $inspectCpcDisk($disk, $ordinary, 'DISK-CPC');
+        $check(file_get_contents($work.DIRECTORY_SEPARATOR.$stem.'.bas') === $ordinary, 'CPC DSK conversion does not modify existing BAS files');
+    }
+    foreach (array(1024, 1025, 16384, 16385, 32768, 32769, 49152, 49280) as $fileLength) {
+        $source = '';
+        $remaining = $fileLength - 128 - 2; // AMSDOS header and program end marker.
+        $line = 1;
+        while ($remaining > 0) {
+            $record = min(247, $remaining);
+            if ($remaining > $record && $remaining - $record < 7) {
+                $record -= 7 - ($remaining - $record);
+            }
+            $source .= $line++.' REM '.str_repeat('X', $record - 7)."\n";
+            $remaining -= $record;
+        }
+        $boundaryInput = $writeFixture('cpc-boundary.bas', $source);
+        $result = $run(array($boundaryInput, '-m', 'CPC6128', '-o', 'boundary.bas'), $work);
+        $ordinary = file_get_contents($work.DIRECTORY_SEPARATOR.'boundary.bas');
+        $check($result['status'] === 0 && strlen($ordinary) === $fileLength, 'CPC boundary fixture has the requested AMSDOS length '.$fileLength);
+        $result = $run(array($boundaryInput, '-m', 'CPC6128', '-dsk', '-o', 'boundary.bas'), $work);
+        $check($result['status'] === 0, 'CPC DSK supports allocation/extent boundary '.$fileLength);
+        $inspectCpcDisk(file_get_contents($work.DIRECTORY_SEPARATOR.'boundary.dsk'), $ordinary, 'BOUNDARY');
+    }
+    foreach (array(array('-m', 'C64'), array('-m', 'SPECTRUM'), array('-m', 'BBCMICRO'),
+        array('-m', 'CPC6128', '-r'), array('-m', 'CPC6128', '-d'),
+        array('-m', 'CPC6128', '-z'), array('-m', 'CPC6128', '-w'),
+        array('-m', 'CPC6128', '-3'), array('-m', 'CPC6128', '-dn', 'NAME')) as $options) {
+        $result = $run(array_merge(array($cpcSample, '-dsk', '-o', 'invalid-dsk.dsk'), $options), $work);
+        $check($result['status'] === 2 && !file_exists($work.DIRECTORY_SEPARATOR.'invalid-dsk.dsk'), 'Invalid DSK combination fails without creating a disk: '.implode(' ', $options));
+    }
+    $result = $run(array($cpcSample, '-m', 'CPC6128', '-dsk'), $work);
+    $check($result['status'] === 0 && is_file($work.DIRECTORY_SEPARATOR.'out.dsk'), 'CPC DSK uses the default output basename');
+    $result = $run(array($cpcSample, '-m', 'CPC6128', '-dsk', '-o', 'my long name!'), $work);
+    $check($result['status'] === 0, 'CPC DSK accepts an output basename without an extension');
+    $namedDisk = file_get_contents($work.DIRECTORY_SEPARATOR.'my long name!.dsk');
+    $check(substr($namedDisk, 513, 11) === 'MY_LONG_BAS', 'CPC DSK normalizes and truncates its internal BAS name to eight characters');
+
+    require __DIR__.'/cpc-cassette.php';
+    require __DIR__.'/cpc-wav.php';
+
     $cpcNumericInput = $writeFixture('cpc-numbers.bas', "10 PRINT 1,255,256,1.5\n20 GOTO 10\n");
     $result = $run(array($cpcNumericInput, '-m', 'CPC464', '-r', '-o', 'cpc-raw.bas'), $work);
     $check($result['status'] === 0, 'CPC raw tokenized output succeeds');
@@ -316,6 +888,34 @@ try {
     $check($cpcRaw === $cpcNumbersExpected, 'CPC raw output exactly matches native numeric and line-reference encodings');
     $check(strpos($cpcRaw, "\xBF \x0F,\x19\xFF,\x1A\x00\x01,\x1F") !== false, 'CPC numeric constants use native compact encodings');
     $check(strpos($cpcRaw, "\xA0 \x1E\x0A\x00") !== false, 'CPC GOTO references use native line-number tokens');
+
+    $cpcBoundaryInput = $writeFixture('cpc-numeric-boundaries.bas', "10 PRINT 9,10,11,32767,32768,65535,-32768\n");
+    foreach (array('CPC464', 'CPC6128') as $machine) {
+        $result = $run(array($cpcBoundaryInput, '-m', $machine, '-r', '-o', 'cpc-boundaries.bas'), $work);
+        $boundaryRaw = is_file($work.DIRECTORY_SEPARATOR.'cpc-boundaries.bas')
+            ? file_get_contents($work.DIRECTORY_SEPARATOR.'cpc-boundaries.bas') : '';
+        $boundaryBody = "\xBF \x17,\x19\x0A,\x19\x0B,\x1A\xFF\x7F,"
+            . "\x1F\x00\x00\x00\x00\x90,\x1F\x00\x00\xFF\x7F\x90,"
+            . "\xF5\x1F\x00\x00\x00\x00\x90";
+        $check($result['status'] === 0
+            && $boundaryRaw === pack('vv', strlen($boundaryBody) + 5, 10).$boundaryBody."\0\0\0",
+            $machine.' encodes 10 as a byte and positive signed-word overflow as native real constants');
+    }
+
+    $cpcVariables = $writeFixture('cpc-variables.bas',
+        "10 LET total=10:count%=1:ratio!=1.5:label$=\"GOTO\"\n20 PRINT total,count%,ratio!,label$\n");
+    foreach (array('CPC464', 'CPC6128') as $machine) {
+        $result = $run(array($cpcVariables, '-m', $machine, '-r', '-o', 'cpc-variables-output.bas'), $work);
+        $variablesRaw = is_file($work.DIRECTORY_SEPARATOR.'cpc-variables-output.bas')
+            ? file_get_contents($work.DIRECTORY_SEPARATOR.'cpc-variables-output.bas') : '';
+        $check($result['status'] === 0
+            && substr_count($variablesRaw, "\x0D\0\0tota\xEC") === 2
+            && substr_count($variablesRaw, "\x02\0\0coun\xF4") === 2
+            && substr_count($variablesRaw, "\x04\0\0rati\xEF") === 2
+            && substr_count($variablesRaw, "\x03\0\0labe\xEC") === 2
+            && strpos($variablesRaw, '"GOTO"') !== false,
+            $machine.' encodes untyped, integer, real and string variable definitions and references');
+    }
 
     $cpcDecInput = $writeFixture('cpc-basic10-dec.bas', "10 PRINT DEC$((1))\n");
     $result = $run(array($cpcDecInput, '-m', 'CPC464', '-r', '-o', 'cpc-basic10-dec-output.bas'), $work);
@@ -351,6 +951,7 @@ try {
     $bbcExpected = "\x0D\x00\x0A\x0A\xF1\x20\x22HI\x22"
         . "\x0D\x00\x14\x0A\xE5\x20\x8D\x54\x4A\x40\x0D\xFF";
     foreach (array(
+        'BBC Micro Model A' => array('BBCMODELA', 0x00, 0xFFFF0E00),
         'BBC Micro' => array('BBCMICRO', 0x20, 0xFFFF1900),
         'BBC Master' => array('BBCMASTER', 0x30, 0xFFFF1900),
         'Electron' => array('ELECTRON', 0x10, 0xFFFF0E00)
@@ -400,18 +1001,367 @@ try {
             $block = $inspectBbcBlock($dataChunks[0]['data']);
             $check($block['valid'], $label . ' tape block header and data CRCs are valid');
             $check($block['data'] === $bbcExpected, $label . ' tape block contains the tokenized program');
-            $check($block['filename'] === strtoupper($base), $label . ' uses the output basename as its tape filename');
+            $check(
+                $block['filename'] === substr(strtoupper($base), 0, 10),
+                $label . ' uses the output basename as its tape filename'
+            );
             $check($block['load'] === $address && $block['exec'] === $address, $label . ' tape block uses its model load/exec address');
             $check($block['flag'] === 0x80, $label . ' marks the final tape block');
+        }
+
+        foreach (array(
+            array('custom', 'NAMETEST01', 'NAMETEST01'),
+            array('truncated', 'BBCNAMESLONG', 'BBCNAMESLO')
+        ) as $nameCase) {
+            list($caseName, $requestedName, $expectedName) = $nameCase;
+            $namedBase = $base . '-' . $caseName . '-name';
+            $result = $run(
+                array($input, '-m', $machine, '-n', $requestedName, '-o', $namedBase . '.bbc'),
+                $work
+            );
+            $check($result['status'] === 0, $label . ' accepts the ' . $caseName . ' cassette filename');
+            $namedUef = $readUef($namedBase . '.uef');
+            $namedDataChunks = array_values(array_filter($namedUef['chunks'], function ($chunk) {
+                return $chunk['id'] === 0x0100;
+            }));
+            $check(count($namedDataChunks) === 1, $label . ' named cassette has one data block');
+            if (count($namedDataChunks) === 1) {
+                $namedBlock = $inspectBbcBlock($namedDataChunks[0]['data']);
+                $check($namedBlock['valid'], $label . ' ' . $caseName . ' cassette block CRCs are valid');
+                if (!$namedBlock['valid']) {
+                    continue;
+                }
+                $check(
+                    $namedBlock['filename'] === $expectedName,
+                    $label . ' stores the ' . $caseName . ' cassette name as ' . $expectedName
+                );
+                $check($namedBlock['data'] === $bbcExpected, $label . ' ' . $caseName . ' cassette contains the program');
+                $check(
+                    $namedBlock['load'] === $address && $namedBlock['exec'] === $address,
+                    $label . ' ' . $caseName . ' cassette keeps its model load/exec address'
+                );
+            }
         }
     }
 
     $masterAlias = $run(array($input, '-m', 'BBC Master', '-o', 'bbc-master-alias.uef'), $work);
     $check($masterAlias['status'] === 0, 'BBC Master display name is accepted as a machine alias');
+    $modelAAlias = $run(array($input, '-m', 'BBC Model A', '-o', 'bbc-model-a-alias.uef'), $work);
+    $check($modelAAlias['status'] === 0, 'BBC Model A display name is accepted as a machine alias');
     $bbcAlias = $run(array($input, '-m', 'BBC', '-o', 'bbc-alias'), $work);
     $check($bbcAlias['status'] === 0, 'BBC shorthand selects the BBC Micro profile');
     $electronAlias = $run(array($input, '-m', 'Acorn Electron', '-o', 'electron-alias.bbc'), $work);
     $check($electronAlias['status'] === 0, 'Acorn Electron display name is accepted as a machine alias');
+
+    $modelABasicInput = $writeFixture('bbc-model-a-basic-i.bas', "10 D%=OPENIN(\"FILE\")\n20 END\n");
+    $modelABasic = $run(array($modelABasicInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-basic-i.bbc'), $work);
+    $modelABasicPath = $work . DIRECTORY_SEPARATOR . 'bbc-model-a-basic-i.bbc';
+    $modelABasicProgram = is_file($modelABasicPath) ? file_get_contents($modelABasicPath) : '';
+    $modelABasicExpected = "\x0D\x00\x0A\x10D%=\xAD(\"FILE\")"
+        . "\x0D\x00\x14\x05\xE0\x0D\xFF";
+    $check($modelABasic['status'] === 0, 'BBC Model A accepts BASIC I OPENIN syntax');
+    $check($modelABasicProgram === $modelABasicExpected, 'BBC BASIC I uses its OPENIN update token');
+    $modelAOpenAbbreviationInput = $writeFixture(
+        'bbc-model-a-open-abbreviation.bas',
+        "10 D%=OPENI.(\"FILE\")\n"
+    );
+    $modelAOpenAbbreviation = $run(
+        array($modelAOpenAbbreviationInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-open-abbreviation.bbc'),
+        $work
+    );
+    $modelAOpenAbbreviationPath = $work . DIRECTORY_SEPARATOR . 'bbc-model-a-open-abbreviation.bbc';
+    $modelAOpenAbbreviationProgram = is_file($modelAOpenAbbreviationPath)
+        ? file_get_contents($modelAOpenAbbreviationPath)
+        : '';
+    $check(
+        $modelAOpenAbbreviation['status'] === 0
+            && $modelAOpenAbbreviationProgram === "\x0D\x00\x0A\x10D%=\xAD(\"FILE\")\x0D\xFF",
+        'BBC BASIC I OPENI abbreviation resolves to OPENIN'
+    );
+    foreach (array(
+        'openup' => "10 D%=OPENUP(\"FILE\")\n",
+        'oscli' => "10 OSCLI \"CAT\"\n",
+        'edit' => "10 EDIT\n"
+    ) as $unsupportedName => $unsupportedSource) {
+        $unsupportedInput = $writeFixture('bbc-model-a-' . $unsupportedName . '.bas', $unsupportedSource);
+        $unsupportedResult = $run(
+            array($unsupportedInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-' . $unsupportedName . '.bbc'),
+            $work
+        );
+        $check(
+            $unsupportedResult['status'] !== 0
+                && strpos($unsupportedResult['output'], 'BBC BASIC I does not support') !== false,
+            'BBC Model A rejects unsupported ' . strtoupper($unsupportedName)
+        );
+    }
+    $editBasicTwoInput = $writeFixture('bbc-basic-ii-edit.bas', "10 EDIT\n");
+    $editBasicTwo = $run(
+        array($editBasicTwoInput, '-m', 'BBCMICRO', '-o', 'bbc-basic-ii-edit.bbc'),
+        $work
+    );
+    $check(
+        $editBasicTwo['status'] !== 0
+            && strpos($editBasicTwo['output'], 'BBC BASIC II does not support EDIT') !== false,
+        'BBC BASIC II rejects the Master-only EDIT keyword'
+    );
+
+    $atomExpected = "\x0D\x00\x0A".'PRINT "HI"'
+        . "\x0D\x00\x14".'GOTO 10'."\x0D\xFF";
+    $atomResult = $run(array($input, '-m', 'ACORNATOM', '-n', 'ATOM-DEMO', '-o', 'atom-sample.bin'), $work);
+    $check($atomResult['status'] === 0, 'Acorn Atom BASIC creates a memory file and UEF cassette');
+    $atomProgramPath = $work . DIRECTORY_SEPARATOR . 'atom-sample.bin';
+    $atomProgram = is_file($atomProgramPath) ? file_get_contents($atomProgramPath) : '';
+    $check($atomProgram === $atomExpected, 'Atom memory output stores text lines with big-endian line numbers');
+    $atomUef = $readUef('atom-sample.uef');
+    $atomChunkIds = array_map(function ($chunk) {
+        return $chunk['id'];
+    }, $atomUef['chunks']);
+    $check($atomUef['header'] === "UEF File!\0\x0A\x00", 'Atom UEF has the standard Acorn UEF header');
+    $check(
+        $atomChunkIds === array(0x0000, 0x0005, 0x0117, 0x0115, 0x0113, 0x0110, 0x0104, 0x0110, 0x0104, 0x0104, 0x0116),
+        'Atom UEF includes target, baud, timing, header, data, checksum, and gap chunks'
+    );
+    $atomTargetChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0005;
+    }));
+    $atomBaudChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0117;
+    }));
+    $atomTimingChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0113;
+    }));
+    $atomDataChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $check(
+        count($atomTargetChunks) === 1 && $atomTargetChunks[0]['data'] === "\x04"
+            && count($atomBaudChunks) === 1 && $atomBaudChunks[0]['data'] === pack('v', 300)
+            && count($atomTimingChunks) === 1 && $atomTimingChunks[0]['data'] === pack('g', 1201.0),
+        'Atom UEF identifies the Atom target and its cassette timing'
+    );
+    $check(count($atomDataChunks) === 3, 'Atom UEF stores its header, data, and checksum as defined-format chunks');
+    if(count($atomDataChunks) === 3) {
+        $atomBlock = $inspectAtomBlock($atomDataChunks[0]['data'], $atomDataChunks[1]['data'], $atomDataChunks[2]['data']);
+        $check($atomBlock['valid'], 'Atom cassette block checksum matches its header and program data');
+        $check(
+            $atomBlock['name'] === 'ATOM-DEMO' && $atomBlock['block'] === 0
+                && $atomBlock['length'] === strlen($atomExpected) && $atomBlock['flags'] === 0x40
+                && $atomBlock['exec'] === 0xC2B2 && $atomBlock['load'] === 0x2900
+                && $atomBlock['data'] === $atomExpected,
+            'Atom cassette block contains the selected name, addresses, flags, and memory program'
+        );
+    }
+
+    $atomAlias = $run(array($input, '-m', 'Acorn Atom', '-o', 'atom-alias.bin'), $work);
+    $check($atomAlias['status'] === 0, 'Acorn Atom display name is accepted as a machine alias');
+    $atomTooLongName = $run(array($input, '-m', 'ATOM', '-n', 'ATOM-CASSETTE-NAME', '-o', 'atom-bad-name.bin'), $work);
+    $check(
+        $atomTooLongName['status'] === 2
+            && strpos($atomTooLongName['output'], '1 to 13 printable ASCII characters') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-bad-name.bin')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-bad-name.uef'),
+        'Atom rejects overlong explicit cassette names before writing either output'
+    );
+    $atomOutOfOrder = $writeFixture('atom-out-of-order.bas', "20 PRINT \"HI\"\n10 END\n");
+    $atomOutOfOrderResult = $run(array($atomOutOfOrder, '-m', 'ATOM', '-o', 'atom-out-of-order.bin'), $work);
+    $check($atomOutOfOrderResult['status'] === 2, 'Atom rejects non-increasing program line numbers');
+    $atomUnicode = $writeFixture('atom-unicode.bas', "10 PRINT \"café\"\n");
+    $atomUnicodeResult = $run(array($atomUnicode, '-m', 'ATOM', '-o', 'atom-unicode.bin'), $work);
+    $check($atomUnicodeResult['status'] === 2, 'Atom rejects source outside printable 7-bit ASCII');
+
+    $atomLongSource = '';
+    for($atomLine = 1; $atomLine <= 30; $atomLine++)
+        $atomLongSource .= ($atomLine * 10).' PRINT "0123456789"'."\n";
+    $atomLongInput = $writeFixture('atom-multi-block.bas', $atomLongSource);
+    $atomLongResult = $run(array($atomLongInput, '-m', 'ATOM', '-o', 'atom-multi-block.bin'), $work);
+    $atomLongProgram = is_file($work . DIRECTORY_SEPARATOR . 'atom-multi-block.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atom-multi-block.bin')
+        : '';
+    $atomLongUef = $readUef('atom-multi-block.uef');
+    $atomLongChunks = array_values(array_filter($atomLongUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $atomLongBlocksValid = $atomLongResult['status'] === 0 && strlen($atomLongProgram) > 256
+        && count($atomLongChunks) >= 6 && count($atomLongChunks) % 3 === 0;
+    $atomLongRestored = '';
+    if($atomLongBlocksValid) {
+        $atomBlockCount = count($atomLongChunks) / 3;
+        for($atomChunk = 0, $atomBlockIndex = 0; $atomChunk < count($atomLongChunks); $atomChunk += 3, $atomBlockIndex++) {
+            $block = $inspectAtomBlock(
+                $atomLongChunks[$atomChunk]['data'],
+                $atomLongChunks[$atomChunk + 1]['data'],
+                $atomLongChunks[$atomChunk + 2]['data']
+            );
+            $expectedFlags = 0x40
+                | ($atomBlockIndex < $atomBlockCount - 1 ? 0x80 : 0)
+                | ($atomBlockIndex === 0 ? 0 : 0x20);
+            $atomLongBlocksValid = $atomLongBlocksValid && $block['valid']
+                && $block['block'] === $atomBlockIndex
+                && $block['load'] === 0x2900 + $atomBlockIndex * 256
+                && $block['flags'] === $expectedFlags;
+            $atomLongRestored .= $block['data'];
+        }
+    }
+    $check(
+        $atomLongBlocksValid && $atomLongRestored === $atomLongProgram,
+        'Atom UEF splits long programs into numbered 256-byte blocks with valid checksums'
+    );
+
+    foreach(array(255, 256, 257) as $atomBoundaryLength) {
+        $atomBoundaryExtra = $atomBoundaryLength - (20 * 12 + 2);
+        $atomBoundarySource = '';
+        $atomBoundaryExpected = '';
+        for($atomBoundaryLine = 1; $atomBoundaryLine <= 20; $atomBoundaryLine++) {
+            $lineNumber = $atomBoundaryLine * 10;
+            $text = str_repeat('X', 1 + ($atomBoundaryLine === 1 ? $atomBoundaryExtra : 0));
+            $statement = 'PRINT "'.$text.'"';
+            $atomBoundarySource .= $lineNumber.' '.$statement."\n";
+            $atomBoundaryExpected .= "\x0D".pack('n', $lineNumber).$statement;
+        }
+        $atomBoundaryExpected .= "\x0D\xFF";
+        $atomBoundaryInput = $writeFixture(
+            'atom-boundary-'.$atomBoundaryLength.'.bas',
+            $atomBoundarySource
+        );
+        $atomBoundaryBase = 'atom-'.$atomBoundaryLength;
+        $atomBoundaryResult = $run(
+            array($atomBoundaryInput, '-m', 'ATOM', '-n', 'ATOM-BOUNDARY', '-o', $atomBoundaryBase.'.bin'),
+            $work
+        );
+        $atomBoundaryProgramPath = $work . DIRECTORY_SEPARATOR . $atomBoundaryBase.'.bin';
+        $atomBoundaryProgram = is_file($atomBoundaryProgramPath)
+            ? file_get_contents($atomBoundaryProgramPath)
+            : '';
+        $atomBoundaryUef = $readUef($atomBoundaryBase.'.uef');
+        $atomBoundaryChunks = array_values(array_filter($atomBoundaryUef['chunks'], function ($chunk) {
+            return $chunk['id'] === 0x0104;
+        }));
+        $atomBoundaryBlockLengths = $atomBoundaryLength <= 256
+            ? array($atomBoundaryLength)
+            : array(256, 1);
+        $atomBoundaryBlockCount = count($atomBoundaryBlockLengths);
+        $atomBoundaryValid = $atomBoundaryResult['status'] === 0
+            && $atomBoundaryProgram === $atomBoundaryExpected
+            && strlen($atomBoundaryProgram) === $atomBoundaryLength
+            && count($atomBoundaryChunks) === $atomBoundaryBlockCount * 3;
+        $atomBoundaryRestored = '';
+
+        if($atomBoundaryValid) {
+            foreach($atomBoundaryBlockLengths as $blockIndex => $expectedBlockLength) {
+                $chunkIndex = $blockIndex * 3;
+                $block = $inspectAtomBlock(
+                    $atomBoundaryChunks[$chunkIndex]['data'],
+                    $atomBoundaryChunks[$chunkIndex + 1]['data'],
+                    $atomBoundaryChunks[$chunkIndex + 2]['data']
+                );
+                $expectedFlags = 0x40
+                    | ($blockIndex < $atomBoundaryBlockCount - 1 ? 0x80 : 0)
+                    | ($blockIndex === 0 ? 0 : 0x20);
+                $expectedBlockData = substr($atomBoundaryExpected, $blockIndex * 256, $expectedBlockLength);
+                $atomBoundaryValid = $atomBoundaryValid && $block['valid']
+                    && $block['name'] === 'ATOM-BOUNDARY'
+                    && $block['block'] === $blockIndex
+                    && $block['length'] === $expectedBlockLength
+                    && $block['exec'] === 0xC2B2
+                    && $block['load'] === 0x2900 + $blockIndex * 256
+                    && $block['flags'] === $expectedFlags
+                    && $block['data'] === $expectedBlockData;
+                $atomBoundaryRestored .= $block['data'];
+            }
+        }
+
+        $check(
+            $atomBoundaryValid && $atomBoundaryRestored === $atomBoundaryExpected,
+            'Atom cassette round-trips exactly '.$atomBoundaryLength.' encoded bytes across '
+                .$atomBoundaryBlockCount.' block(s), including length-minus-one and block transitions'
+        );
+    }
+
+    $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
+    foreach (array(
+        'Oric-1' => array('ORIC1', '1.0'),
+        'Atmos' => array('ATMOS', '1.1')
+    ) as $label => $profile) {
+        list($machine, $basicVersion) = $profile;
+        $base = strtolower(str_replace('-', '', $label)) . '-sample';
+        $result = $run(array($oricInput, '-m', $machine, '-v', '-n', 'ORIC-DEMO', '-o', $base . '.tap'), $work);
+        $check($result['status'] === 0, $label . ' Extended BASIC ' . $basicVersion . ' creates a TAP image');
+        $tap = is_file($work . DIRECTORY_SEPARATOR . $base . '.tap')
+            ? file_get_contents($work . DIRECTORY_SEPARATOR . $base . '.tap')
+            : '';
+        $firstNext = 0x0501 + 14;
+        $terminator = $firstNext + 9;
+        $oricProgram = pack('v2', $firstNext, 10) . chr(186) . ' "Hello"' . "\0"
+            . pack('v2', $terminator, 20) . chr(151) . ' 10' . "\0" . "\0\0";
+        $oricHeader = str_repeat("\0", 9);
+        $oricHeader[2] = "\0";
+        $oricHeader[4] = chr(((0x0501 + strlen($oricProgram) - 1) >> 8) & 0xFF);
+        $oricHeader[5] = chr((0x0501 + strlen($oricProgram) - 1) & 0xFF);
+        $oricHeader[6] = "\x05";
+        $oricHeader[7] = "\x01";
+        $oricExpected = str_repeat("\x16", 3) . "\x24" . $oricHeader . "ORIC-DEMO\0" . $oricProgram;
+        $check($tap === $oricExpected, $label . ' writes the expected tokenized BASIC and Oric TAP header');
+        $profileName = $label === 'Oric-1' ? 'Oric-1' : 'Oric Atmos';
+        $check(strpos($result['output'], 'Using ' . $profileName . ' Extended BASIC ' . $basicVersion) !== false,
+            $label . ' selects the documented Extended BASIC profile');
+    }
+    $oricMaxName = 'ORIC-NAME-1234567';
+    $oricMaxNameResult = $run(
+        array($oricInput, '-m', 'ATMOS', '-n', $oricMaxName, '-o', 'oric-max-name.tap'),
+        $work
+    );
+    $oricMaxNameTap = is_file($work . DIRECTORY_SEPARATOR . 'oric-max-name.tap')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'oric-max-name.tap')
+        : '';
+    $check(
+        $oricMaxNameResult['status'] === 0
+            && strlen($oricMaxName) === 17
+            && substr($oricMaxNameTap, 13, 18) === $oricMaxName . "\0",
+        'Oric accepts and preserves a 17-character name in the TAP header'
+    );
+    foreach (array(
+        array('ORIC-NAME-12345678', 'oric-too-long-name.tap', '18-character'),
+        array("ORIC-NAME-\x01", 'oric-control-name.tap', 'non-printable')
+    ) as $invalidOricName) {
+        list($name, $filename, $description) = $invalidOricName;
+        $result = $run(array($oricInput, '-m', 'ATMOS', '-n', $name, '-o', $filename), $work);
+        $check(
+            $result['status'] === 2 && !file_exists($work . DIRECTORY_SEPARATOR . $filename),
+            'Oric rejects a ' . $description . ' name before creating output'
+        );
+    }
+    $oricAlias = $run(array($oricInput, '-m', 'Oric', '-o', 'oric-alias.tap'), $work);
+    $check($oricAlias['status'] === 0, 'Oric shorthand selects the Oric-1 BASIC profile');
+    $oricRaw = $run(array($oricInput, '-m', 'ATMOS', '-r', '-o', 'oric-raw.bin'), $work);
+    $check($oricRaw['status'] === 0, 'Oric Atmos supports raw tokenized program output');
+    $oricRawBytes = is_file($work . DIRECTORY_SEPARATOR . 'oric-raw.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'oric-raw.bin')
+        : '';
+    $check($oricRawBytes === $oricProgram, 'raw Oric output contains the complete headerless tokenized program');
+    $oricAtmosCommands = $writeFixture('oric-atmos-commands.bas', "10 STORE A,\"DATA\"\n20 RECALL A,\"DATA\"\n");
+    $result = $run(array($oricAtmosCommands, '-m', 'ATMOS', '-r', '-o', 'atmos-commands.bin'), $work);
+    $check($result['status'] === 0, 'Atmos BASIC accepts its STORE and RECALL commands');
+    $atmosCommands = is_file($work . DIRECTORY_SEPARATOR . 'atmos-commands.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atmos-commands.bin')
+        : '';
+    $check(strpos($atmosCommands, "\x82 A,\"DATA\"") !== false
+        && strpos($atmosCommands, "\x83 A,\"DATA\"") !== false,
+        'Atmos emits the model-specific STORE and RECALL tokens');
+    $result = $run(array($oricAtmosCommands, '-m', 'ORIC1', '-o', 'oric1-atmos-only.tap'), $work);
+    $check($result['status'] === 2, 'Oric-1 rejects Atmos-only STORE and RECALL commands');
+    $check(strpos($result['output'], 'does not support STORE') !== false,
+        'Oric-1 reports the BASIC version needed by Atmos-only commands');
+    foreach (array(
+        array('-p'),
+        array('-z'),
+        array('-3'),
+        array('-a', '10')
+    ) as $oricConflict) {
+        $result = $run(array_merge(array($oricInput, '-m', 'ATMOS', '-o', 'oric-invalid-option.tap'), $oricConflict), $work);
+        $check($result['status'] === 2
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'oric-invalid-option.tap'),
+            'Oric rejects incompatible output option ' . implode(' ', $oricConflict));
+    }
 
     $lineListInput = $writeFixture('bbc-line-list.bas', "10 ON X GOTO 100,200\n");
     $result = $run(array($lineListInput, '-m', 'BBCMICRO', '-o', 'bbc-line-list.bbc'), $work);
@@ -482,6 +1432,7 @@ try {
     $check($result['status'] === 0, 'C64 D64 conversion succeeds');
     $disk = $checkFileHash('disk.d64', '0a4392033034e70ed7748b1f75cb64525232bd46e58d5e794d2f1b5af64ef0bb');
     if ($disk !== '') {
+        $checkD64Bam($disk, 'D64');
         $bamOffset = 91392;
         $directoryOffset = 91648;
         $programOffset = 86016;
@@ -491,6 +1442,99 @@ try {
         $check(substr($disk, $directoryOffset + 5, 4) === 'DISK', 'D64 directory uses the output file name');
         $check(substr($disk, $programOffset + 2, strlen($prg)) === $prg, 'D64 file data contains the generated PRG');
     }
+
+    $multiSectorSource = '';
+    for ($lineNumber = 10; $lineNumber <= 270; $lineNumber += 10) {
+        $multiSectorSource .= $lineNumber . ' REM ' . str_repeat('X', 230) . "\n";
+    }
+    $multiSectorInput = $writeFixture('c64-multi-sector.bas', $multiSectorSource);
+    $result = $run(array($multiSectorInput, '-m', 'C64', '-o', 'multi-sector.prg'), $work);
+    $check($result['status'] === 0, 'large C64 source converts to a PRG for D64 verification');
+    $multiSectorPrgPath = $work . DIRECTORY_SEPARATOR . 'multi-sector.prg';
+    $multiSectorPrg = is_file($multiSectorPrgPath) ? file_get_contents($multiSectorPrgPath) : '';
+    $check(strlen($multiSectorPrg) > 21 * 254, 'generated C64 PRG needs more than 21 D64 data sectors');
+    $result = $run(array($multiSectorInput, '-m', 'C64', '-d', '-o', 'multi-sector.prg'), $work);
+    $check($result['status'] === 0, 'large C64 program converts to a multi-sector D64 image');
+    $multiSectorDiskPath = $work . DIRECTORY_SEPARATOR . 'multi-sector.d64';
+    $multiSectorDisk = is_file($multiSectorDiskPath) ? file_get_contents($multiSectorDiskPath) : '';
+    $check(strlen($multiSectorDisk) === 174848, 'multi-sector D64 has the standard 35-track size');
+    $checkD64Bam($multiSectorDisk, 'Multi-sector D64');
+    if ($multiSectorDisk !== '' && $multiSectorPrg !== '') {
+        $d64SectorsInTrack = function ($track) {
+            if ($track <= 17) return 21;
+            if ($track <= 24) return 19;
+            if ($track <= 30) return 18;
+            return 17;
+        };
+        $d64SectorOffset = function ($track, $sector) use ($d64SectorsInTrack) {
+            $precedingSectors = 0;
+            for ($currentTrack = 1; $currentTrack < $track; $currentTrack++) {
+                $precedingSectors += $d64SectorsInTrack($currentTrack);
+            }
+            return ($precedingSectors + $sector) * 256;
+        };
+        $directoryEntry = substr($multiSectorDisk, $d64SectorOffset(18, 1) + 2, 30);
+        $expectedBlocks = (int)ceil(strlen($multiSectorPrg) / 254);
+        $directoryBlocks = unpack('vvalue', substr($directoryEntry, 28, 2));
+        $check(
+            ord($directoryEntry[0]) === 0x82
+                && ord($directoryEntry[1]) === 17
+                && $directoryBlocks['value'] === $expectedBlocks,
+            'D64 directory entry identifies the linked PRG and records its sector count'
+        );
+        $track = ord($directoryEntry[1]);
+        $sector = ord($directoryEntry[2]);
+        $seenSectors = array();
+        $recoveredPrg = '';
+        $chainValid = true;
+        $trackTransition = false;
+        $previousTrack = null;
+        while ($track !== 0 && count($seenSectors) <= $expectedBlocks) {
+            $sectorCount = $d64SectorsInTrack($track);
+            $chainValid = $chainValid && $track >= 1 && $track <= 35 && $sector < $sectorCount;
+            $key = $track . ':' . $sector;
+            $chainValid = $chainValid && !isset($seenSectors[$key]);
+            if (isset($seenSectors[$key]) || $track < 1 || $track > 35 || $sector >= $sectorCount) {
+                break;
+            }
+            $seenSectors[$key] = true;
+            if ($previousTrack !== null && $track !== $previousTrack) {
+                $trackTransition = $trackTransition || ($previousTrack === 17 && $track === 16);
+            }
+            $previousTrack = $track;
+            $offset = $d64SectorOffset($track, $sector);
+            $nextTrack = ord($multiSectorDisk[$offset]);
+            $nextSector = ord($multiSectorDisk[$offset + 1]);
+            if ($nextTrack === 0) {
+                $lastByteIndex = $nextSector;
+                $chainValid = $chainValid && $lastByteIndex >= 1 && $lastByteIndex <= 255;
+                $recoveredPrg .= substr($multiSectorDisk, $offset + 2, max(0, $lastByteIndex - 1));
+            } else {
+                $chainValid = $chainValid && $nextSector < $d64SectorsInTrack($nextTrack);
+                $recoveredPrg .= substr($multiSectorDisk, $offset + 2, 254);
+            }
+            $track = $nextTrack;
+            $sector = $nextSector;
+        }
+        $check(
+            $chainValid && count($seenSectors) === $expectedBlocks,
+            'D64 sector links form a valid, unique chain with the directory block count'
+        );
+        $check($trackTransition, 'D64 file chain crosses from track 17 to track 16');
+        $check($recoveredPrg === $multiSectorPrg, 'D64 sector data reconstructs the complete generated PRG');
+    }
+
+    $oversizedC64Source = '';
+    for ($lineNumber = 10; $lineNumber <= 3000; $lineNumber += 10) {
+        $oversizedC64Source .= $lineNumber . ' REM ' . str_repeat('X', 245) . "\n";
+    }
+    $oversizedC64Input = $writeFixture('c64-too-large.bas', $oversizedC64Source);
+    $result = $run(array($oversizedC64Input, '-m', 'C64', '-d', '-o', 'too-large.prg'), $work);
+    $check($result['status'] === 2, 'C64 D64 conversion rejects a program beyond the addressable PRG size');
+    $check(strpos($result['output'], 'program is too big for the C64') !== false,
+        'oversized C64 program failure explains the address-space limit');
+    $check(!file_exists($work . DIRECTORY_SEPARATOR . 'too-large.d64'),
+        'oversized C64 program does not leave a misleading D64 image');
 
     $invalidInput = $writeFixture('invalid-order.bas', "20 PRINT \"HI\"\n10 PRINT \"LOW\"\n");
     $result = $run(array($invalidInput, '-m', 'C64', '-o', 'invalid.prg'), $work);
@@ -508,7 +1552,11 @@ try {
 
     if (!copy($converter, $work . DIRECTORY_SEPARATOR . 'batoco.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'bbc-basic.php', $work . DIRECTORY_SEPARATOR . 'bbc-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -568,6 +1616,19 @@ try {
     $webPlus4 = is_file($webPlus4Path) ? file_get_contents($webPlus4Path) : '';
     $check(substr($webPlus4, 0, 2) === "\x01\x10", 'web mode writes the Plus/4 BASIC load address');
 
+    $response = $httpGet('input=sample.bas&m=BBCMODELA&o=web-bbc-model-a.bbc');
+    $check($response['status'] === 200, 'web mode accepts BBC Model A with BASIC I');
+    $check(
+        strpos($response['body'], 'OK: wrote web-bbc-model-a.bbc') !== false
+            && strpos($response['body'], 'OK: wrote web-bbc-model-a.uef') !== false,
+        'web mode reports both BBC Model A output files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-bbc-model-a.bbc')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc-model-a.uef'),
+        'web mode writes both BBC Model A output formats'
+    );
+
     $response = $httpGet('input=sample.bas&m=BBCMASTER&o=web-bbc.bbc');
     $check($response['status'] === 200, 'web mode accepts the BBC Master profile');
     $check(
@@ -577,6 +1638,72 @@ try {
     );
     $check(is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.bbc') && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc.uef'), 'web mode writes both BBC output formats');
 
+    $response = $httpGet('input=sample.bas&m=MSX2&o=web-msx.cas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-msx.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-msx.cas') !== false,
+        'web mode accepts MSX2 and reports both generated files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-msx.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-msx.cas'),
+        'web mode writes both MSX output formats'
+    );
+
+    $response = $httpGet('input=sample.bas&m=ATARIBASICB&o=web-atari.cas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-atari.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-atari.cas') !== false,
+        'web mode accepts Atari BASIC and reports both generated files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-atari.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-atari.cas'),
+        'web mode writes both Atari output formats'
+    );
+    $response = $httpGet('input=sample.bas&m=ATMOS&o=web-oric.tap');
+    $check(
+        $response['status'] === 200 && strpos($response['body'], 'OK: wrote web-oric.tap') !== false,
+        'web mode accepts and reports the Oric Atmos TAP output'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-oric.tap')
+            && substr(file_get_contents($work . DIRECTORY_SEPARATOR . 'web-oric.tap'), 0, 4) === "\x16\x16\x16\x24",
+        'web mode writes an Oric TAP file with its native leader and sync marker'
+    );
+    $response = $httpGet('input=sample.bas&m=ACORNATOM&n=ATOM-WEB-LONG&o=web-atom.bin');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-atom.bin') !== false
+            && strpos($response['body'], 'OK: wrote web-atom.uef') !== false,
+        'web mode accepts Atom and reports both output files'
+    );
+    $webAtomUef = $readUef('web-atom.uef');
+    $webAtomChunks = array_values(array_filter($webAtomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $webAtomHeader = isset($webAtomChunks[0]) ? substr($webAtomChunks[0]['data'], 3) : '';
+    $webAtomNameEnd = $webAtomHeader === '' ? false : strpos($webAtomHeader, "\x0D", 4);
+    $webAtomName = $webAtomNameEnd === false
+        ? ''
+        : substr($webAtomHeader, 4, $webAtomNameEnd - 4);
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-atom.bin')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-atom.uef')
+            && $webAtomName === 'ATOM-WEB-LONG',
+        'web mode writes both Atom formats and keeps the full 13-character tape name'
+    );
+    $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
+    $check(
+        $response['status'] === 400
+            && strpos($response['body'], 'choose ATARI800XLB or ATARI800XLC') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'bad-atari.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'bad-atari.cas'),
+        'web mode rejects ambiguous Atari 800XL revisions before writing files'
+    );
+
     $response = $httpGet('input=sample.bas&m=CPC6128&o=web-cpc.bas');
     $check($response['status'] === 200, 'web mode accepts a CPC 6128 profile');
     $check(strpos($response['body'], 'OK: wrote web-cpc.bas') !== false, 'web mode reports its CPC BASIC output');
@@ -584,6 +1711,35 @@ try {
         ? file_get_contents($work . DIRECTORY_SEPARATOR . 'web-cpc.bas')
         : '';
     $check(substr($webCpc, 0, 9) === "\0WEB-CPC ", 'web mode writes a CPC file with its AMSDOS filename');
+    $response = $httpGet('input=sample.bas&m=CPC6128&dsk=on&o=web-disk.dsk');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-disk.dsk') !== false, 'web mode supports and reports opt-in CPC DSK output');
+    $webDisk = file_get_contents($work.DIRECTORY_SEPARATOR.'web-disk.dsk');
+    $check(strlen($webDisk) === 194816 && substr($webDisk, 513, 11) === 'WEB-DISKBAS', 'web mode writes a CPC disk with its internal BASIC filename');
+    $response = $httpGet('input=sample.bas&m=CPC6128&dsk=on&r=on&o=bad-web.dsk');
+    $check($response['status'] === 400 && !file_exists($work.DIRECTORY_SEPARATOR.'bad-web.dsk'), 'web mode rejects DSK/raw combinations without output');
+    $response = $httpGet('input=sample.bas&m=CPC464&cdt=on&o=web-tape.bas');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-tape.cdt') !== false,
+        'web mode accepts and reports CPC cassette output');
+    $check(substr(file_get_contents($work.'/web-tape.cdt'), 0, 10) === "ZXTape!\x1A\x01\x14", 'web mode writes a CDT image');
+    foreach (array('r=on', 'dsk=on', 'd=on', 'z=on', 'w=on', '3=on', 'dn=LABEL') as $conflict) {
+        $response = $httpGet('input=sample.bas&m=CPC464&cdt=on&'.$conflict.'&o=bad-tape.cdt');
+        $check($response['status'] === 400 && !file_exists($work.'/bad-tape.cdt'), 'web mode rejects CDT conflict '.$conflict);
+    }
+    $response = $httpGet('input=sample.bas&m=C64&cdt=on&o=bad-tape.cdt');
+    $check($response['status'] === 400 && !file_exists($work.'/bad-tape.cdt'), 'web mode rejects non-CPC cassette output');
+
+    $response = $httpGet('input=sample.bas&m=CPC464&w=on&wr=48000&wi=on&o=web-audio.bas');
+    $check($response['status'] === 200 && strpos($response['body'], 'OK: wrote web-audio.wav') !== false,
+        'web mode accepts and reports CPC WAV output with rate and inversion');
+    $webAudio = file_get_contents($work.'/web-audio.wav');
+    $check(substr($webAudio, 0, 4) === 'RIFF' && unpack('Vrate', substr($webAudio, 24, 4))['rate'] === 48000
+        && ord($webAudio[44 + 96000]) === 0 && !file_exists($work.'/web-audio.bas'),
+        'web mode creates only the requested inverted 48000 Hz CPC WAV');
+    foreach (array('r=on', '3=on', 'z=on', 'cdt=on', 'dsk=on', 'd=on', 'dn=LABEL', 'wr=7999', 'wr=192001') as $conflict) {
+        $response = $httpGet('input=sample.bas&m=CPC464&w=on&'.$conflict.'&o=bad-audio.wav');
+        $check($response['status'] === 400 && !file_exists($work.'/bad-audio.wav'),
+            'web mode rejects CPC WAV conflict '.$conflict);
+    }
 
     $response = $httpGet('input=..%2Fetc%2Fpasswd&m=C64&o=blocked.prg');
     $check($response['status'] === 400, 'web mode rejects path traversal in input names');

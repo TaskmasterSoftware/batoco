@@ -173,18 +173,20 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum or BBC tape filename (up to 10 characters).\n";
+    echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output a WAV recording to play into the EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA).\n";
+    echo "        -w      output a WAV recording for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
     echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
+    echo "        -dsk    CPC only: make a .DSK disk image holding an AMSDOS BASIC file (named by the output file).\n";
+    echo "        -cdt    CPC only: make a native cassette .CDT image for stock machines (named by the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
     echo "Deprecated Flags\n";
     echo "        -3      output a +3DOS compatible file (default is .tap file).\n";
@@ -275,6 +277,8 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
                 case "-WI" : $parseOptions->wavInvert = true;break;
                 case "-CS" : $parseOptions->commodoreSwapCase = true;break;
                 case "-D" : $parseOptions->outputD64 = true;break;
+                case "-DSK" : $parseOptions->outputDsk = true;break;
+                case "-CDT" : $parseOptions->outputCdt = true;break;
                 case "-DN" : $parseOptions->diskName = $needValue($currentParam);break;
                 default: Error("$currentParam is not a valid option");
             }
@@ -305,20 +309,22 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128)
+// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
-// w=on                     : output a WAV recording to play into the machine's EAR socket (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA)
+// w=on                     : output a WAV recording for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
 // d=on                     : C64 only, make a .D64 disk image holding the program (named by n= or the output file)
+// dsk=on                   : CPC only, make a .DSK disk image holding an AMSDOS BASIC file
+// cdt=on                   : CPC only, make a native cassette .CDT image
 // dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
 //e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
 function parseWebOptions($source, &$parseOptions)
 {
-    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dn'];
+    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dsk','cdt','dn'];
     $a = array_change_key_case($source, CASE_UPPER);
     $okUpper = array_map('strtoupper', $ok_key_names);
     foreach(array_keys($a) as $key)
@@ -340,7 +346,11 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("N",$a) )
     {
         //The tape header only holds printable ASCII
-        $parseOptions->spectrumFilename = substr(preg_replace('/[^\x20-\x7E]/', '', $a['N']), 0, 10);
+        $machineForTapeName = isset($a['M'])
+            ? normalizeMachineType($a['M'])
+            : normalizeMachineType($parseOptions->machineType);
+        $nameLimit = isAcornAtomMachine($machineForTapeName) ? 13 : 10;
+        $parseOptions->spectrumFilename = substr(preg_replace('/[^\x20-\x7E]/', '', $a['N']), 0, $nameLimit);
     }
     if (array_key_exists("O",$a) )
     {
@@ -361,6 +371,8 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("WI",$a) ) $parseOptions->wavInvert = true;
     if (array_key_exists("CS",$a) ) $parseOptions->commodoreSwapCase = true;
     if (array_key_exists("D",$a) ) $parseOptions->outputD64 = true;
+    if (array_key_exists("DSK",$a) ) $parseOptions->outputDsk = true;
+    if (array_key_exists("CDT",$a) ) $parseOptions->outputCdt = true;
     if (array_key_exists("DN",$a) ) $parseOptions->diskName = $a['DN'];
 
     if (!array_key_exists("INPUT",$a) )
@@ -421,6 +433,10 @@ function webFinish($parseOptions)
 
 require_once __DIR__.DIRECTORY_SEPARATOR."bbc-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."msx-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."atari-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."oric-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."acorn-atom-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -429,6 +445,9 @@ require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
 define("DEFAULT_OUTPUT_COMMODORE", "out.prg");
 define("DEFAULT_OUTPUT_BBC", "out.bbc");
 define("DEFAULT_OUTPUT_CPC", "out.bas");
+define("DEFAULT_OUTPUT_MSX", "out.bas");
+define("DEFAULT_OUTPUT_ATARI", "out.bas");
+define("DEFAULT_OUTPUT_ATOM", "out.bin");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 
@@ -459,12 +478,42 @@ function normalizeMachineType($machineType)
         "COMMODORE64" => "C64",
         "COMMODORE128" => "C128",
         "BBC" => "BBCMICRO",
+        "BBCA" => "BBCMODELA",
+        "BBCMODELA" => "BBCMODELA",
+        "BBCMICROA" => "BBCMODELA",
         "BBCMICRO" => "BBCMICRO",
         "BBCMASTER" => "BBCMASTER",
         "MASTER" => "BBCMASTER",
         "MASTER128" => "BBCMASTER",
         "ACORNELECTRON" => "ELECTRON",
         "ELECTRON" => "ELECTRON",
+        "MSX" => "MSX1",
+        "MSX1" => "MSX1",
+        "MSX2" => "MSX2",
+        "ORIC" => "ORIC1",
+        "ORIC1" => "ORIC1",
+        "ATMOS" => "ATMOS",
+        "ATOM" => "ACORNATOM",
+        "ACORNATOM" => "ACORNATOM",
+        "ATARIBASICA" => "ATARIBASICA",
+        "ATARIBASICREVA" => "ATARIBASICA",
+        "ATARIBASICB" => "ATARIBASICB",
+        "ATARIBASICREVB" => "ATARIBASICB",
+        "ATARIBASICC" => "ATARIBASICC",
+        "ATARIBASICREVC" => "ATARIBASICC",
+        "ATARI400" => "ATARI400",
+        "ATARI800" => "ATARI800",
+        "ATARI400800" => "ATARI400",
+        "ATARI600XL" => "ATARI600XL",
+        "ATARI800XL" => "ATARI800XL",
+        "ATARI800XLB" => "ATARI800XLB",
+        "ATARI800XLREVB" => "ATARI800XLB",
+        "ATARI800XLC" => "ATARI800XLC",
+        "ATARI800XLREVC" => "ATARI800XLC",
+        "ATARI65XE" => "ATARI65XE",
+        "ATARI130XE" => "ATARI130XE",
+        "ATARI800XE" => "ATARI800XE",
+        "ATARIXEGS" => "ATARIXEGS",
         "464" => "CPC464",
         "CPC464" => "CPC464",
         "664" => "CPC664",
@@ -988,10 +1037,10 @@ define("WAV_ZX81_LEAD_SILENCE", 2.0);  //The ZX81 ROM leaves about 5 seconds, a 
 define("WAV_END_SILENCE", 1.0);        //Seconds of silence at the end of the recording
 define("WAV_TAPE_NAME_DEFAULT", "out.tap");
 
-function wavHeader($rate, $dataBytes)
+function wavHeader($rate, $dataBytes, $padData = false)
 {
     //8 bit unsigned mono PCM
-    return 'RIFF'.pack('V', 36 + $dataBytes).'WAVE'.'fmt '.pack('VvvVVvv', 16, 1, 1, $rate, $rate, 1, 8).'data'.pack('V', $dataBytes);
+    return 'RIFF'.pack('V', 36 + $dataBytes + ($padData ? $dataBytes % 2 : 0)).'WAVE'.'fmt '.pack('VvvVVvv', 16, 1, 1, $rate, $rate, 1, 8).'data'.pack('V', $dataBytes);
 }
 
 function wavOpen($filename, $rate, $invert)
@@ -1008,6 +1057,11 @@ function wavLevel(&$w, $seconds, $value)
 {
     $w['time'] += $seconds;
     $end = (int)round($w['time'] * $w['rate']);
+    wavHoldSamples($w, $end, $value);
+}
+
+function wavHoldSamples(&$w, $end, $value)
+{
     $count = $end - $w['samples'];
     if($count > 0)
     {
@@ -1017,11 +1071,12 @@ function wavLevel(&$w, $seconds, $value)
     }
 }
 
-function wavClose(&$w)
+function wavClose(&$w, $padData = false)
 {
     fwrite($w['fh'], $w['buffer']);
+    if($padData && $w['samples'] % 2) fwrite($w['fh'], "\0");
     fseek($w['fh'], 0);
-    fwrite($w['fh'], wavHeader($w['rate'], $w['samples']));
+    fwrite($w['fh'], wavHeader($w['rate'], $w['samples'], $padData));
     fclose($w['fh']);
 }
 
@@ -2244,6 +2299,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_COMMODORE;
             break;
 
+        case "BBCMODELA" :
         case "BBCMICRO" :
         case "BBCMASTER" :
         case "ELECTRON" :
@@ -2255,6 +2311,55 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_BBC;
             break;
 
+        case "ACORNATOM" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "ATOM";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_ATOM;
+            break;
+
+        case "MSX1" :
+        case "MSX2" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "MSX";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_MSX;
+            break;
+
+        case "ORIC1" :
+        case "ATMOS" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x00;
+            if($parseOptions->outputFormat === "TAP")
+                $parseOptions->outputFormat = "ORIC";
+            break;
+
+        case "ATARIBASICA" :
+        case "ATARIBASICB" :
+        case "ATARIBASICC" :
+        case "ATARI400" :
+        case "ATARI800" :
+        case "ATARI600XL" :
+        case "ATARI800XL" :
+        case "ATARI800XLB" :
+        case "ATARI800XLC" :
+        case "ATARI65XE" :
+        case "ATARI130XE" :
+        case "ATARI800XE" :
+        case "ATARIXEGS" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "ATARI";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_ATARI;
+            break;
+
         case "CPC464" :
         case "CPC664" :
         case "CPC6128" :
@@ -2264,7 +2369,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             if($parseOptions->outputFormat == "TAP")
                 $parseOptions->outputFormat = "CPC";
             elseif($parseOptions->outputFormat != "RAW")
-                Error("An Amstrad CPC can only make AMSDOS .BAS files, or headerless tokenized programs with -r.");
+                Error("Choose CPC AMSDOS .BAS, raw (-r), DSK (-dsk), cassette CDT (-cdt) or WAV (-w) output.");
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_CPC;
             break;
@@ -2279,8 +2384,8 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->outputFormat = "DOS";
             break;
 
-        default :
-            Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128");
+            default :
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS");
         }
 }
 
@@ -2316,14 +2421,41 @@ function checkOutputFile(&$parseOptions)
             case "C128" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".PRG";
                 break;
+            case "BBCMODELA" :
             case "BBCMICRO" :
             case "BBCMASTER" :
             case "ELECTRON" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BBC";
                 break;
+            case "ACORNATOM" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BIN";
+                break;
+            case "ORIC1" :
+            case "ATMOS" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
+                break;
             case "CPC464" :
             case "CPC664" :
             case "CPC6128" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
+                break;
+            case "MSX1" :
+            case "MSX2" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
+                break;
+            case "ATARIBASICA" :
+            case "ATARIBASICB" :
+            case "ATARIBASICC" :
+            case "ATARI400" :
+            case "ATARI800" :
+            case "ATARI600XL" :
+            case "ATARI800XL" :
+            case "ATARI800XLB" :
+            case "ATARI800XLC" :
+            case "ATARI65XE" :
+            case "ATARI130XE" :
+            case "ATARI800XE" :
+            case "ATARIXEGS" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
                 break;
             default:
@@ -2338,7 +2470,7 @@ function checkOutputFile(&$parseOptions)
         switch (strtoupper($Extension))
         {
             case "TAP":
-                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT"))
+                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT") and !isOricMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "TZX":
@@ -2353,19 +2485,38 @@ function checkOutputFile(&$parseOptions)
                 if($parseOptions->machineType !== "C64" || !$parseOptions->outputD64)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
                 break;
+            case "DSK":
+                if(!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk)
+                    Warning("Use -dsk with a CPC machine to make a DSK disk image.");
+                break;
+            case "CDT":
+                if(!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputCdt)
+                    Warning("Use -cdt with a CPC machine to make a CDT cassette image.");
+                break;
             case "PRG":
                 if(!isCommodoreMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "BBC":
             case "TOK":
-            case "UEF":
                 if(!isBbcMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
-            case "BAS":
-                if(!isCpcMachine($parseOptions->machineType))
+            case "UEF":
+                if(!isBbcMachine($parseOptions->machineType) && !isAcornAtomMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "BIN":
+                if(!isAcornAtomMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "BAS":
+                if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType) && !isAtariMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "CAS":
+                if(!isMsxMachine($parseOptions->machineType) && !isAtariMachine($parseOptions->machineType))
+                    Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use an MSX or Atari profile for a CAS cassette image.");
                 break;
             case "WAV":
                 if(!$parseOptions->outputWav)
@@ -3841,6 +3992,8 @@ $parseOptions->wavRate = 44100;
 $parseOptions->wavInvert = false;
 $parseOptions->commodoreSwapCase = false;
 $parseOptions->outputD64 = false;
+$parseOptions->outputDsk = false;
+$parseOptions->outputCdt = false;
 $parseOptions->diskName = null;
 $parseOptions->outputPlus3DOSFileMode = false;
 $parseOptions->useLabels = false;
@@ -3881,6 +4034,20 @@ $sinclairBasic = array();
 $sinclairControlCodes = array();
 $sinclairControlValues = array();
 initArrays($sinclairBasicKeywords, $sinclairBasic, $sinclairControlCodes, $sinclairControlValues, $parseOptions);
+if($parseOptions->outputCdt)
+{
+    if(!isCpcMachine($parseOptions->machineType))
+        Error("CDT cassette images are only available for Amstrad CPC machines (-m CPC464, CPC664 or CPC6128).");
+    if($parseOptions->outputRawFileMode || $parseOptions->outputDsk || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode)
+        Error("Choose CDT output alone; -cdt can't be used with -r, -dsk, -d, -w, -z or -3.");
+}
+if($parseOptions->outputDsk)
+{
+    if(!isCpcMachine($parseOptions->machineType))
+        Error("DSK disk images are only available for Amstrad CPC machines (-m CPC464, CPC664 or CPC6128).");
+    if($parseOptions->outputRawFileMode || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode)
+        Error("Choose DSK output alone; -dsk can't be used with -r, -d, -w, -z or -3.");
+}
 checkOutputFile($parseOptions);
 if($parseOptions->outputD64)
 {
@@ -3897,6 +4064,7 @@ if($parseOptions->outputWav)
         Error("Choose either TZX (-z) or WAV (-w) output, not both.");
     switch($parseOptions->outputFormat)
     {
+        case "CPC":
         case "TAP":
         case "P81":
         case "LAMBDA":
@@ -4424,6 +4592,34 @@ if(count($parseOptions->varAliases) > 0)
 {
     foreach ($basicLines as $aliasKey => $aliasLine)
         $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
+}
+if(isAtariMachine($parseOptions->machineType))
+{
+    writeAtariOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isAcornAtomMachine($parseOptions->machineType))
+{
+    writeAcornAtomOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isOricMachine($parseOptions->machineType))
+{
+    writeOricOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isMsxMachine($parseOptions->machineType))
+{
+    writeMsxOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
 }
 if(isBbcMachine($parseOptions->machineType))
 {

@@ -2,7 +2,9 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, BBC BASIC II/IV, and Amstrad CPC Locomotive BASIC.
+Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Amstrad CPC
+Locomotive BASIC, MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and
+Oric Extended BASIC 1.0/1.1.
 
 ## Requirements
 
@@ -17,10 +19,16 @@ php batoco.php input.bas [options]
 The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
-`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMICRO`,
-`BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, or `CPC6128`. `VIC-20`,
-`PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
-and the CPC model numbers `464`, `664`, and `6128` are also accepted.
+`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
+`BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
+`ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
+`ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
+`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, or `ATMOS`.
+`MSX` selects MSX1. `VIC-20`,
+`PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
+`Acorn Electron`,
+`Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC model numbers `464`, `664`,
+and `6128` are also accepted.
 
 Examples:
 
@@ -44,16 +52,77 @@ php batoco.php input.bas -m C64 -d -o demo.prg
 # Create a tokenized BBC BASIC file and UEF tape image
 php batoco.php input.bas -m BBCMICRO -o demo.bbc
 
+# Create an Acorn Atom BASIC memory file and UEF cassette image
+php batoco.php input.bas -m ACORNATOM -n DEMO -o demo.bin
+
 # Create a tokenized CPC BASIC file with an AMSDOS header
 php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
+
+# Create a ready-to-mount CPC disk containing DEMO.BAS
+php batoco.php input.bas -m CPC6128 -dsk -o demo.dsk
+
+# Create a cassette image for a stock CPC 464 (no AMSDOS required)
+php batoco.php input.bas -m CPC464 -cdt -o demo.cdt
+
+# Create tokenized MSX1 BASIC and a cassette image
+php batoco.php input.bas -m MSX1 -o demo.bas
+
+# Create MSX2 BASIC and use a six-character cassette filename
+php batoco.php input.bas -m MSX2 -n DEMO -o demo-msx2.bas
+
+# Create Atari BASIC Rev. A files for an Atari 400/800
+php batoco.php input.bas -m ATARI400 -o demo-atari.bas
+
+# Select a specific BASIC ROM revision
+php batoco.php input.bas -m ATARIBASICC -o demo-atari-c.bas
+
+# Create a native Oric Atmos cassette image
+php batoco.php input.bas -m ATMOS -n DEMO -o demo-oric.tap
+
+# Create audio for a real CPC cassette machine (no CDT conversion needed)
+php batoco.php input.bas -m CPC464 -w -o demo.wav
 ```
 
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
 (Acorn cassette tape image). Use `-n` to set the filename stored inside the
 UEF image; otherwise the output name is used.
 
+Acorn Atom output creates both a plain-memory `.bin` program and an Atom-format
+`.uef` cassette image. The program data starts at `$2900`; the UEF stores the
+selected cassette name (up to 13 printable ASCII characters) and uses the
+Atom's 300-baud cassette encoding. Atom BASIC lines are stored as source text,
+not keyword-token bytes. See
+[Acorn Atom output and format notes](documentation/Acorn-Atom-support.md).
+
 CPC output creates one tokenized `.bas` file with an AMSDOS header. Use `-r`
-for the headerless tokenized program data.
+for the headerless tokenized program data, or `-dsk` for a ready-to-mount
+disk image instead. Mount `demo.dsk` in drive A and enter `RUN"DEMO.BAS"`.
+Use `-cdt` for a native cassette image: mount `demo.cdt`, type `RUN""`,
+start tape playback and press a key when prompted.
+
+MSX output always creates both a tokenized `.bas` file and a decoded-byte
+`.cas` cassette image. MSX1 uses BASIC 1.0 and MSX2 uses BASIC 2.0. The
+cassette name defaults to the output basename and is limited to six characters;
+`-n` overrides it. Mount the CAS image, enter `CLOAD"DEMO"` using its internal
+name, then type `RUN`. The CAS file is an emulator cassette image, not a
+waveform recording. See [MSX output and format notes](documentation/MSX-support.md).
+
+## Oric profiles
+
+| Machine option | Built-in BASIC | Default output |
+| --- | --- | --- |
+| `ORIC1` (or `ORIC`) | Extended BASIC 1.0 | Native Oric `.tap` cassette image |
+| `ATMOS` | Extended BASIC 1.1 | Native Oric `.tap` cassette image |
+
+Oric TAP files contain tokenized BASIC loaded at `$0501`, with an Oric tape
+header and the selected cassette name (`-n`, up to 17 printable ASCII
+characters; otherwise the output basename). The TAP header does not request
+automatic execution; enter `RUN` after loading. Use `-r` for the headerless
+tokenized program bytes. Atmos-only `STORE` and `RECALL` commands are rejected
+for the Oric-1 profile. The model ROM versions and token differences follow the
+[Oric Atmos Manual](https://www.defence-force.org/computing/oric/library/lib_manual_oric/files/manual_atmos.pdf)
+and the OSDK [BASIC-to-TAP](https://osdk.org/index.php?page=documentation&subpage=bas2tap)
+and [tape-header](https://osdk.org/index.php?page=documentation&subpage=header) references.
 
 ## Commodore profiles
 
@@ -111,30 +180,127 @@ php tests/run.php
 The checks generate files in a temporary directory and remove them afterward.
 They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
 output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
+MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
+model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
 programs, UEF headers, CRCs, and multi-block files; C64 D64 output and invalid
-options; CPC model profiles, Locomotive BASIC versions, AMSDOS headers, and
-raw tokenized output; and web mode input/output filename restrictions.
+options, including linked multi-sector files, track transitions, and oversized
+PRG rejection; CPC model profiles, Locomotive BASIC versions, AMSDOS headers,
+raw tokenized output, DSK layout, cassette headers, segment CRCs and block
+boundaries; Oric-1/Atmos BASIC tokens, TAP headers, load addresses, raw output,
+and profile-specific commands; and web mode input/output filename restrictions.
+
+An optional original-ROM CPC integration check loads and runs generated files:
+
+```sh
+python3 tests/cpc-emulator.py
+```
+
+It requires a C compiler and downloads pinned emulator sources and ROMs on its
+first run. See [CPC emulator checks](documentation/CPC-support.md#repeatable-emulator-check)
+for requirements, model/import limitations, and expected results.
+
+The C64 D64 integration check opens a generated multi-sector disk in VICE,
+loads the named program through the C64's disk-loading path, runs it through
+120 BASIC lines, and checks for a marker near the end. It also loads separate
+small D64 fixtures to verify that `GOTO`, `IF...THEN`, and `FOR...NEXT` execute
+and display the expected results:
+
+```sh
+python3 tests/c64-emulator.py
+```
+
+It requires VICE `x64sc` with the C64 and 1541 system ROMs available to VICE.
+The Replit VICE package provides these; other systems may need a local VICE ROM
+setup. ROMs are not copied into the repository. Generated disks and emulator
+logs stay in the ignored `generated-artifacts/` directory.
+
+The Oric integration check builds a pinned, headless version of the
+[Phosphoric emulator](https://github.com/benedictemarty/Phosphoric), loads a
+generated TAP with its fast loader on each machine profile, and checks the text
+screen after BASIC runs it:
+
+```sh
+ORIC1_ROM_PATH=/path/to/basic10.rom \
+ATMOS_ROM_PATH=/path/to/basic11b.rom \
+python3 tests/oric-emulator.py
+```
+
+It requires Git, a C compiler, `make`, PHP, and legally obtained 16 KB Oric-1
+BASIC 1.0 and Atmos BASIC 1.1 ROM images. Phosphoric source is fetched at a
+pinned revision and built without SDL, so no display server is needed. ROMs
+must be supplied locally and are never downloaded or copied into the
+repository. Emulator sources, generated TAP files, build outputs, and captured
+screens stay in the ignored `generated-artifacts/oric-emulator/` directory.
+
+Use `--model oric1` or `--model atmos` to run just one model with its corresponding
+ROM variable. Missing ROMs and incompatible entry signatures fail explicitly;
+the default run requires both models. The entry signature identifies a ROM
+family, not an exact revision. On the supplied images, the test displayed
+`ORIC-1 EMULATOR PASS` under **Oric Extended BASIC V1.0** and
+`ATMOS EMULATOR PASS` under **Oric Ext.Basic 1.22uk** (a modified Atmos ROM).
+Both returned to `Ready` without BASIC errors. Stock Atmos BASIC 1.1 has not
+been verified with these supplied images.
+
+This is an emulator fast-import/execution check, not a cassette-signal test:
+Phosphoric injects the TAP data and repairs BASIC line links before typing
+`RUN`. It therefore does not prove that tape pulses, ROM cassette routines, or
+the generated next-line pointers work unmodified on hardware. Byte-level
+pointer checks remain in `php tests/run.php`. The emulator log and final screen
+for each model are saved alongside the generated TAP files for inspection.
 
 ## BBC profiles
 
 | Machine option | BASIC ROM | UEF target | Default tape load/exec address |
 | --- | --- | --- | --- |
+| `BBCMODELA` | BASIC I | BBC Model A | `$0E00` |
 | `BBCMICRO` | BASIC II (Model B profile) | BBC Model B | `$1900` |
 | `BBCMASTER` | BASIC IV | BBC Master | `$1900` |
 | `ELECTRON` | BASIC II | Electron | `$0E00` |
 
 The `.bbc` output is the raw Acorn/Wilson tokenized program stream, not a DFS
 disk image. The UEF contains a standard Acorn cassette file with 256-byte data
-blocks, CRCs, and a target-machine hint. BBC BASIC II does not include the
-Master-only `EDIT` token; early BASIC I and non-default ROM variants are not
-targeted. Source lines must have increasing line numbers from 0 to 32767 and
-must fit the BBC BASIC 255-byte tokenized-line limit. Source text is 7-bit
-ASCII; use full BBC keywords or their dot abbreviations.
+blocks, CRCs, and a target-machine hint. The Model A profile uses BASIC I,
+including its original `OPENIN` update token, and rejects BASIC II-only
+`OPENUP` and `OSCLI`. The Master-only `EDIT` token is also rejected on earlier
+profiles. Other non-default ROM variants are not targeted. Source lines must
+have increasing line numbers from 0 to 32767 and must fit the BBC BASIC
+255-byte tokenized-line limit. Source text is 7-bit ASCII; use full BBC
+keywords or their dot abbreviations.
 See [detailed BBC output and format notes](documentation/BBC-support.md).
 
-Other 1980s microcomputer targets remain out of scope for this stage. The
-agreed next-platform order is MSX, Atari 8-bit, Acorn, then Apple.
+## MSX profiles
+
+| Machine option | BASIC ROM | Outputs |
+| --- | --- | --- |
+| `MSX1` (or `MSX`) | BASIC 1.0 | Tokenized `.BAS` and cassette `.CAS` |
+| `MSX2` | BASIC 2.0 | Tokenized `.BAS` and cassette `.CAS` |
+
+MSX2-only commands such as `COPY`, `BASE`, and `PAD` are rejected for MSX1.
+The tokenized `.BAS` file is suitable for a disk image; the `.CAS` image is
+loaded with `CLOAD`. `-n` sets the cassette name, which is six characters.
+MSX2+, MSX-DOS extensions, ASCII saves, and waveform audio are not included.
+See [detailed MSX format notes](documentation/MSX-support.md).
+
+## Atari BASIC profiles
+
+Atari output always creates a tokenized `.bas` file and a standard SIO-record
+`.cas` cassette image. `ATARI400` and `ATARI800` select Rev. A; `ATARI600XL`
+selects Rev. B; and `ATARI65XE`, `ATARI130XE`, `ATARI800XE`, and `ATARIXEGS`
+select Rev. C.
+The 800XL shipped with either Rev. B or Rev. C, so select `ATARI800XLB` or
+`ATARI800XLC` explicitly. Selecting `ATARI800XL` without a revision is rejected
+instead of guessing. `ATARIBASICA`, `ATARIBASICB`, and `ATARIBASICC` select a
+revision directly when the computer has a different BASIC cartridge installed.
+
+Atari BASIC revisions use the same token and file layout; the selection records
+the intended ROM profile. The `.cas` image contains standard cassette records,
+not audio. Use `LOAD "C:"` to load it or `RUN "C:"` to load and run it. The
+optional `-n` value is stored as the cassette description. See
+[detailed Atari output and format notes](documentation/Atari-support.md).
+
+The next planned 1980s microcomputer family after Acorn Atom is Apple 8-bit.
+Oric-1 and Atmos support is already available.
 
 ## Amstrad CPC profiles
 
@@ -146,8 +312,48 @@ agreed next-platform order is MSX, Atari 8-bit, Acorn, then Apple.
 
 The default output is a standard tokenized CPC `.BAS` program wrapped in a
 128-byte AMSDOS header, ready to add to a disk image. The headerless tokenized
-program can be written with `-r`; BATOCO does not create DSK disk images or
-cassette/CDT images. BASIC 1.1-only commands and functions are rejected for the
+program can be written with `-r`. Opt in to a single-file DATA-format `.dsk`
+image with `-dsk` (`dsk=on` in web mode); no separate `.bas` file is written.
+The image has 40 tracks, one side and nine 512-byte sectors per track.
+The internal filename uses the output basename, uppercased, with unsupported
+characters replaced by `_`, truncated to eight characters, plus `.BAS`;
+`-n` does not change CPC filenames. The output extension is changed to `.dsk`
+(default `out.dsk`). Do not combine `-dsk` with `-r`, `-d`, `-w`, `-z`, `-3`
+or C64 disk labels (`-dn`). The CPC 464 needs a disk expansion with AMSDOS;
+stock cassette-only machines can use `-cdt` or WAV audio (`-w`) instead.
+
+`-cdt` (`cdt=on` in web mode) creates just one native `.cdt` cassette image,
+defaulting to `out.cdt`. It works with all three CPC profiles and does not need
+AMSDOS. The cassette name uses the output basename, uppercased, replacing
+characters other than letters, digits, `_` and `-` with `_`, truncated to 16
+characters without an extension; `-n` does not change it. Mount the image,
+rewind, enter `RUN""`, start playback, and press a key at the PLAY prompt.
+On disk-equipped models, enter `|TAPE` first. Do not combine `-cdt` with `-r`,
+`-dsk`, `-d`, `-w`, `-z`, `-3`, or `-dn`. A `.cdt` extension alone does not
+select cassette output. This is an emulator tape image, not a WAV audio file.
+
+`-w` (`w=on` in web mode) explicitly selects CPC cassette WAV audio instead.
+It writes only `out.wav` by default, with the same native records, internal
+filename rules, timings and checksums as CDT. All three CPC profiles support
+it. The WAV is unsigned 8-bit mono PCM at 44100 Hz, with signal levels 0/255
+and silence at 128. Set `-wr 48000` (8000–192000 accepted) to change the
+sample rate, or `-wi` to invert the signal. A `.wav` extension alone does not
+enable audio. Do not combine `-w` with `-cdt`, `-r`, `-dsk`, `-d`, `-z`,
+`-3`, or `-dn`.
+
+For physical playback, use a suitable cassette adapter with a stock 464's
+built-in deck, or a correctly wired CPC tape-input lead and compatible
+recorder/input on other models. Connect the player's headphone/line output,
+not a speaker-level output; a stock 464 has no Spectrum-style EAR socket.
+Enter `|TAPE` first on disk-equipped CPCs, then `RUN""`. At the PLAY prompt,
+start the deck/player from the beginning and press a key. Play at normal
+speed with EQ, sound enhancement, volume normalization and notification
+sounds disabled. Start at moderate volume and adjust if loading fails;
+try `-wi` if needed. Keep the full two-second lead-in and all pauses.
+See [CPC physical playback instructions](documentation/CPC-support.md#physical-wav-playback)
+for recording to tape and troubleshooting. Automated digital checks do not
+prove loading through a real machine's analogue cassette circuitry.
+BASIC 1.1-only commands and functions are rejected for the
 CPC 464 profile. See [detailed CPC format and token notes](documentation/CPC-support.md).
 
 ## BASIC source notes
