@@ -1328,6 +1328,49 @@ try {
             && substr($oricChainTap, $oricChainDataStart) === $oricChainExpectedProgram,
         'Oric writes a three-line BASIC chain with exact absolute next-line pointers'
     );
+    $oricBoundaryLines = array();
+    for ($lineIndex = 0; $lineIndex < 251; $lineIndex++) {
+        $oricBoundaryLines[] = (10 * ($lineIndex + 1)) . " '" . str_repeat('A', 249);
+    }
+    $oricBoundaryLines[] = '2520 ' . "'" . str_repeat('A', 242);
+    $oricBoundaryInput = $writeFixture(
+        'oric-address-boundary.bas',
+        implode("\n", $oricBoundaryLines) . "\n"
+    );
+    $oricBoundaryResult = $run(
+        array($oricBoundaryInput, '-m', 'ATMOS', '-n', 'BOUNDARY', '-o', 'oric-address-boundary.tap'),
+        $work
+    );
+    $oricBoundaryTapPath = $work . DIRECTORY_SEPARATOR . 'oric-address-boundary.tap';
+    $oricBoundaryTap = is_file($oricBoundaryTapPath) ? file_get_contents($oricBoundaryTapPath) : '';
+    $oricBoundaryProgramOffset = 14 + strlen('BOUNDARY');
+    $oricBoundaryLastRecordOffset = 251 * 255;
+    $oricBoundaryProgram = substr($oricBoundaryTap, $oricBoundaryProgramOffset);
+    $check(
+        $oricBoundaryResult['status'] === 0
+            && strlen($oricBoundaryProgram) === 0xFFFF - 0x0501 + 1
+            && substr($oricBoundaryTap, 8, 2) === pack('n', 0xFFFF)
+            && substr($oricBoundaryTap, 10, 2) === pack('n', 0x0501)
+            && unpack('v', substr($oricBoundaryProgram, $oricBoundaryLastRecordOffset, 2))[1] === 0xFFFE
+            && substr($oricBoundaryProgram, -2) === "\0\0",
+        'Oric accepts a program ending at $FFFF with correct TAP and BASIC addresses'
+    );
+    $oricOverflowLines = $oricBoundaryLines;
+    $oricOverflowLines[count($oricOverflowLines) - 1] .= 'A';
+    $oricOverflowInput = $writeFixture(
+        'oric-address-overflow.bas',
+        implode("\n", $oricOverflowLines) . "\n"
+    );
+    $oricOverflowResult = $run(
+        array($oricOverflowInput, '-m', 'ATMOS', '-n', 'OVERFLOW', '-o', 'oric-address-overflow.tap'),
+        $work
+    );
+    $check(
+        $oricOverflowResult['status'] === 2
+            && strpos($oricOverflowResult['output'], 'too large for the address space') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'oric-address-overflow.tap'),
+        'Oric rejects a program one byte beyond $FFFF before creating output'
+    );
     $oricMaxName = 'ORIC-NAME-1234567';
     $oricMaxNameResult = $run(
         array($oricInput, '-m', 'ATMOS', '-n', $oricMaxName, '-o', 'oric-max-name.tap'),
