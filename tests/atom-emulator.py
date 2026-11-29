@@ -16,7 +16,7 @@ WORK = ROOT / "generated-artifacts" / "atom-emulator"
 MCP_VERSION = "4.7.0"
 JSBEEB_VERSION = "2.28.1"
 TAPE_NAME = "ATOM-DEMO"
-EXPECTED_OUTPUT = "ATOM UEF PASS"
+EXPECTED_OUTPUT = "ATOM MULTI-BLOCK PASS"
 
 
 class Emulator:
@@ -137,14 +137,17 @@ def tool_text(value):
 
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
-    source = WORK / "atom-smoke.bas"
-    output = WORK / "atom-smoke.bin"
-    tape = WORK / "atom-smoke.uef"
-    transcript = WORK / "emulator-transcript.txt"
-    source.write_text(
-        f'10 PRINT "{EXPECTED_OUTPUT}"\n20 END\n',
-        encoding="ascii",
-    )
+    source = WORK / "atom-multi-block.bas"
+    output = WORK / "atom-multi-block.bin"
+    tape = WORK / "atom-multi-block.uef"
+    transcript = WORK / "multi-block-emulator-transcript.txt"
+    basic_lines = [
+        f'{line_number} REM 012345678901234567890123456789'
+        for line_number in range(10, 190, 10)
+    ]
+    basic_lines.append(f'190 PRINT "{EXPECTED_OUTPUT}"')
+    basic_lines.append("200 END")
+    source.write_text("\n".join(basic_lines) + "\n", encoding="ascii")
     output.unlink(missing_ok=True)
     tape.unlink(missing_ok=True)
 
@@ -172,6 +175,12 @@ def main():
             + conversion.stderr
         )
     program = output.read_bytes()
+    block_count = (len(program) + 255) // 256
+    if block_count < 2:
+        raise RuntimeError(
+            f"Generated Atom memory image is only {len(program)} bytes; "
+            "the emulator check requires at least two cassette blocks."
+        )
 
     emulator = Emulator()
     session_id = None
@@ -179,6 +188,7 @@ def main():
         f"jsbeeb-mcp {MCP_VERSION}; jsbeeb {JSBEEB_VERSION}",
         "Machine profile: Atom-Tape",
         f"Generated UEF: {tape.name}",
+        f"Generated memory image: {len(program)} bytes across {block_count} cassette blocks",
     ]
     try:
         emulator.start()
@@ -212,27 +222,37 @@ def main():
             "run_until_prompt", {"session_id": session_id, "timeout_secs": 60}
         )
 
-        memory = emulator.tool(
-            "read_memory",
-            {
-                "session_id": session_id,
-                "address": 0x2900,
-                "length": len(program),
-            },
-        )
-        if bytes(memory["bytes"]) != program:
-            raise RuntimeError(
-                "The Atom ROM did not load the generated memory image at $2900:\n"
-                + memory["hexDump"]
+        loaded_memory = bytearray()
+        memory_dumps = []
+        for offset in range(0, len(program), 256):
+            memory_length = min(256, len(program) - offset)
+            memory = emulator.tool(
+                "read_memory",
+                {
+                    "session_id": session_id,
+                    "address": 0x2900 + offset,
+                    "length": memory_length,
+                },
             )
-        evidence.append(f"Loaded memory at $2900: {memory['hexDump']}")
+            loaded_memory.extend(memory["bytes"])
+            memory_dumps.append(memory["hexDump"])
+        if bytes(loaded_memory) != program:
+            raise RuntimeError(
+                f"The Atom ROM did not load the complete {len(program)}-byte "
+                f"memory image at $2900:\n"
+                + "\n".join(memory_dumps)
+            )
+        evidence.append(
+            f"Loaded memory at $2900 in {len(memory_dumps)} reads:\n"
+            + "\n".join(memory_dumps)
+        )
 
         emulator.tool("type_input", {"session_id": session_id, "text": "RUN"})
         run_output = emulator.tool(
             "run_until_prompt", {"session_id": session_id, "timeout_secs": 60}
         )
         run_text = tool_text(run_output)
-        if EXPECTED_OUTPUT not in run_text or ">" not in run_text:
+        if EXPECTED_OUTPUT not in run_text or ">" not in run_text or "ERROR" in run_text:
             raise RuntimeError(
                 f"RUN did not print {EXPECTED_OUTPUT!r} and return to BASIC:\n{run_text}"
             )
