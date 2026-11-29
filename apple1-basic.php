@@ -143,6 +143,11 @@ function apple1SplitStatements($source, $lineNumber)
             $inString = !$inString;
         if($character === ":" && !$inString)
         {
+            if(preg_match('/^REM(?:\s|$)/i', ltrim($current)))
+            {
+                $current .= $character;
+                continue;
+            }
             if(trim($current) === "")
                 Error("Apple I BASIC line ".$lineNumber." contains an empty statement before a colon.");
             $statements[] = trim($current);

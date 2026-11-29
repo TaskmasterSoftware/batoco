@@ -5,3 +5,4 @@
 - [Atom UEF emulator order](atom-uef-emulator.md) — issue LOAD before inserting an Atom tape; it begins playing immediately.
 - [Model A emulator scope](model-a-emulator-scope.md) — use B-Em's explicit OS 0.1 Model A profile for BASIC I; the plain Model A profile uses different ROMs.
 - [Oric emulator verification](oric-emulator-verification.md) — identify actual ROM revisions; fast import repairs BASIC links and does not verify cassette fidelity.
+- [Apple I emulator verification](apple1-emulator-verification.md) — treat the supplied Huston image as an interpreter ROM with a different display port, not as an output-memory dump.

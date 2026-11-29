@@ -1277,7 +1277,7 @@ try {
         );
     }
 
-    $apple1Input = $writeFixture('apple1-sample.bas', "10 PRINT \"HI\"\n20 END\n");
+    $apple1Input = $writeFixture('apple1-source.txt', "10 PRINT \"HI\"\n20 END\n");
     $apple1Result = $run(
         array($apple1Input, '-m', 'APPLE1', '-o', 'apple1-sample.bas'),
         $work
@@ -1336,16 +1336,35 @@ try {
         'Apple I display-name alias creates both output files'
     );
 
+    $apple1RemarkInput = $writeFixture(
+        'apple1-rem-source.txt',
+        "10 A=1:REM X:Y\n20 END\n"
+    );
+    $apple1Remark = $run(
+        array($apple1RemarkInput, '-m', 'APPLE1', '-o', 'apple1-rem-out.bas'),
+        $work
+    );
+    $apple1RemarkWorkspace = is_file($work . DIRECTORY_SEPARATOR . 'apple1-rem-out.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'apple1-rem-out.bas')
+        : '';
+    $apple1RemarkBytes = "\x0F\x0A\x00\xC1\x71\xB1\x01\x00\x03\x5D\xA0\xD8\xBA\xD9\x01"
+        ."\x05\x14\x00\x51\x01";
+    $check(
+        $apple1Remark['status'] === 0
+            && substr($apple1RemarkWorkspace, -strlen($apple1RemarkBytes)) === $apple1RemarkBytes,
+        'Apple I keeps colons inside REM text when statements share a line'
+    );
+
     $apple1UnsupportedInput = $writeFixture('apple1-unsupported.bas', "10 DATA 1\n");
     $apple1Unsupported = $run(
-        array($apple1UnsupportedInput, '-m', 'APPLE1', '-o', 'apple1-unsupported.bas'),
+        array($apple1UnsupportedInput, '-m', 'APPLE1', '-o', 'apple1-unsupported-out.bas'),
         $work
     );
     $check(
         $apple1Unsupported['status'] === 2
             && strpos($apple1Unsupported['output'], 'outside the supported documented subset') !== false
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported.bas')
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported.wav'),
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported-out.wav'),
         'Apple I rejects syntax outside the documented subset before creating outputs'
     );
 
@@ -1365,14 +1384,14 @@ try {
         implode("\n", $apple1OversizeLines) . "\n"
     );
     $apple1Oversize = $run(
-        array($apple1OversizeInput, '-m', 'APPLE1', '-o', 'apple1-oversize.bas'),
+        array($apple1OversizeInput, '-m', 'APPLE1', '-o', 'apple1-oversize-out.bas'),
         $work
     );
     $check(
         $apple1Oversize['status'] === 2
             && strpos($apple1Oversize['output'], 'exceeds the default 2 KB program workspace') !== false
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize.bas')
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize.wav'),
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize-out.wav'),
         'Apple I rejects programs exceeding its default workspace'
     );
 
@@ -1721,7 +1740,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple1-basic.php', $work . DIRECTORY_SEPARATOR . 'apple1-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -1773,6 +1793,22 @@ try {
     $check($response['status'] === 200, 'web mode accepts a supported input file');
     $check(strpos($response['body'], 'OK: wrote web.prg') !== false, 'web mode reports its generated output');
     $checkFileHash('web.prg', 'c3dea050ed45d4b2347a4b408ff0cb375a1dbd1b8d3166c51bbb0f3e4cf6531d');
+
+    $response = $httpGet('input=sample.bas&m=APPLE1&o=web-apple.bas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-apple.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-apple.wav') !== false,
+        'web mode reports both Apple I output files'
+    );
+    $webAppleWorkspace = is_file($work . DIRECTORY_SEPARATOR . 'web-apple.bas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'web-apple.bas')
+        : '';
+    $check(
+        strlen($webAppleWorkspace) === 2048
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-apple.wav'),
+        'web mode writes the Apple I workspace and ACI WAV'
+    );
 
     $response = $httpGet('input=sample.bas&m=PLUS4&o=web-plus4.prg');
     $check($response['status'] === 200, 'web mode accepts a Plus/4 machine profile');
