@@ -29,5 +29,29 @@ characters; without `-n`, the output basename is sanitized and shortened to
 fit.
 
 The `.uef` is a digital cassette representation, not a WAV recording. Atom
-MMC/TAP containers, audio generation, non-default Atom ROMs, and emulator
-execution checks are not included.
+MMC/TAP containers, audio generation, and non-default Atom ROMs are not
+included.
+
+## Emulator verification
+
+Run the reproducible load-and-run check with:
+
+```sh
+python3 tests/atom-emulator.py
+```
+
+The check needs PHP, Python 3, Node.js 24.15 or newer, npm, and network access
+the first time. It downloads the pinned `jsbeeb-mcp` 4.7.0 and `jsbeeb` 2.28.1
+packages through `npx`; the emulator's ROM files are provided by jsbeeb and are
+not added to this repository.
+
+The test boots the `Atom-Tape` profile, enters `LOAD "ATOM-DEMO"`, inserts the
+UEF only after the Atom displays `PLAY TAPE`, then runs the loaded program. It
+checks that the exact generated memory image reached `$2900` and that `RUN`
+prints `ATOM UEF PASS` before returning to the BASIC prompt. Load ordering is
+important because the Atom tape starts playing as soon as it is inserted.
+Generated files and the emulator transcript are kept under
+`generated-artifacts/atom-emulator/`.
+
+Verified with the original jsbeeb Atom ROM profile: `Atom UEF PASS` appeared
+after loading the generated UEF and entering `RUN`.

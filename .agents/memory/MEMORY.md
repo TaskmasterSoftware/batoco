@@ -2,5 +2,6 @@
 - [CPC emulator verification](cpc-emulator-verification.md) — distinguish original-ROM disk checks from stock 464 cassette hardware and explain raw import headers.
 - [Cassette sample rounding](cassette-sample-rounding.md) — use integer cumulative tick positions for CPC audio; floating-point totals move exact half-sample edges.
 - [C64 emulator setup](c64-emulator-setup.md) — use Replit's VICE package for C64/1541 checks without adding ROM files to the repository.
+- [Atom UEF emulator order](atom-uef-emulator.md) — issue LOAD before inserting an Atom tape; it begins playing immediately.
 - [Model A emulator scope](model-a-emulator-scope.md) — use B-Em's explicit OS 0.1 Model A profile for BASIC I; the plain Model A profile uses different ROMs.
 - [Oric emulator verification](oric-emulator-verification.md) — identify actual ROM revisions; fast import repairs BASIC links and does not verify cassette fidelity.
