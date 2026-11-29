@@ -1333,7 +1333,7 @@ try {
 
     $apple1Input = $writeFixture('apple1-source.txt', "10 PRINT \"HI\"\n20 END\n");
     $apple1Result = $run(
-        array($apple1Input, '-m', 'APPLE1', '-o', 'apple1-sample-output.bas'),
+        array($apple1Input, '-m', 'APPLE1', '-ap', 'WOZ', '-o', 'apple1-sample-output.bas'),
         $work
     );
     $apple1Program = "\x09\x0A\x00\x61\x28\xC8\xC9\x29\x01"
@@ -1378,6 +1378,18 @@ try {
         && unpack('V', substr($apple1Wav, 40, 4))[1] === $apple1ExpectedSamples
         && strlen($apple1Wav) === 44 + $apple1ExpectedSamples + ($apple1ExpectedSamples % 2);
     $check($apple1WavValid, 'Apple I WAV stores both ACI ranges with valid PCM timing and headers');
+
+    $apple1UnknownProfile = $run(
+        array($apple1Input, '-m', 'APPLE1', '-ap', 'UNKNOWN', '-o', 'apple1-unknown-profile.bas'),
+        $work
+    );
+    $check(
+        $apple1UnknownProfile['status'] === 2
+            && strpos($apple1UnknownProfile['output'], "Unknown Apple I BASIC profile 'UNKNOWN'. Supported profile: WOZ.") !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unknown-profile.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unknown-profile.wav'),
+        'Apple I rejects unknown BASIC profiles before creating outputs'
+    );
 
     $apple1Alias = $run(
         array($apple1Input, '-m', 'Apple I', '-o', 'apple1-alias.bas'),
@@ -1911,7 +1923,7 @@ try {
     $check(strpos($response['body'], 'OK: wrote web.prg') !== false, 'web mode reports its generated output');
     $checkFileHash('web.prg', 'c3dea050ed45d4b2347a4b408ff0cb375a1dbd1b8d3166c51bbb0f3e4cf6531d');
 
-    $response = $httpGet('input=sample.bas&m=APPLE1&o=web-apple.bas');
+    $response = $httpGet('input=sample.bas&m=APPLE1&ap=WOZ&o=web-apple.bas');
     $check(
         $response['status'] === 200
             && strpos($response['body'], 'OK: wrote web-apple.bas') !== false
@@ -1924,7 +1936,15 @@ try {
     $check(
         strlen($webAppleWorkspace) === 2048
             && is_file($work . DIRECTORY_SEPARATOR . 'web-apple.wav'),
-        'web mode writes the Apple I workspace and ACI WAV'
+        'web mode writes the selected WOZ workspace and ACI WAV'
+    );
+    $response = $httpGet('input=sample.bas&m=APPLE1&ap=UNKNOWN&o=web-apple-unknown.bas');
+    $check(
+        $response['status'] === 400
+            && strpos($response['body'], "Unknown Apple I BASIC profile 'UNKNOWN'. Supported profile: WOZ.") !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'web-apple-unknown.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'web-apple-unknown.wav'),
+        'web mode rejects unknown Apple I profiles before creating outputs'
     );
 
     $response = $httpGet('input=sample.bas&m=PLUS4&o=web-plus4.prg');

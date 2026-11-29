@@ -188,6 +188,7 @@ function usageHelp($exitCode = 1) {
     echo "        -dsk    CPC only: make a .DSK disk image holding an AMSDOS BASIC file (named by the output file).\n";
     echo "        -cdt    CPC only: make a native cassette .CDT image for stock machines (named by the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
+    echo "        -ap     Apple I BASIC profile (currently WOZ).\n";
     echo "Deprecated Flags\n";
     echo "        -3      output a +3DOS compatible file (default is .tap file).\n";
     echo "        -p      output .p instead (set ZX81 mode).\n";
@@ -280,6 +281,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
                 case "-DSK" : $parseOptions->outputDsk = true;break;
                 case "-CDT" : $parseOptions->outputCdt = true;break;
                 case "-DN" : $parseOptions->diskName = $needValue($currentParam);break;
+                case "-AP" : $parseOptions->apple1BasicProfile = $needValue($currentParam);break;
                 default: Error("$currentParam is not a valid option");
             }
         }
@@ -321,10 +323,11 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // dsk=on                   : CPC only, make a .DSK disk image holding an AMSDOS BASIC file
 // cdt=on                   : CPC only, make a native cassette .CDT image
 // dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
+// ap=<Profile>             : Apple I BASIC output profile (currently WOZ)
 //e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
 function parseWebOptions($source, &$parseOptions)
 {
-    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dsk','cdt','dn'];
+    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dsk','cdt','dn','ap'];
     $a = array_change_key_case($source, CASE_UPPER);
     $okUpper = array_map('strtoupper', $ok_key_names);
     foreach(array_keys($a) as $key)
@@ -374,6 +377,7 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("DSK",$a) ) $parseOptions->outputDsk = true;
     if (array_key_exists("CDT",$a) ) $parseOptions->outputCdt = true;
     if (array_key_exists("DN",$a) ) $parseOptions->diskName = $a['DN'];
+    if (array_key_exists("AP",$a) ) $parseOptions->apple1BasicProfile = $a['AP'];
 
     if (!array_key_exists("INPUT",$a) )
         Error("No input file given. Use ?input=<file> (one of: ".implode(", ", WEB_INPUT_EXTENSIONS)." files).");
@@ -4015,6 +4019,7 @@ $parseOptions->outputD64 = false;
 $parseOptions->outputDsk = false;
 $parseOptions->outputCdt = false;
 $parseOptions->diskName = null;
+$parseOptions->apple1BasicProfile = null;
 $parseOptions->outputPlus3DOSFileMode = false;
 $parseOptions->useLabels = false;
 $parseOptions->setLabelModeIncrement = 2;

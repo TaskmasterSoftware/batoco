@@ -8,6 +8,11 @@ creates two sibling files:
 - `.wav`: Apple Cassette Interface audio containing the housekeeping range
   `$004A–$00FF` followed by the full BASIC workspace `$0800–$0FFF`.
 
+Select the emitted BASIC layout with `-ap WOZ` on the command line or
+`ap=WOZ` in web mode. `WOZ` is the only supported profile today and is also the
+default when the option is omitted. Unknown profile names fail before either
+output file is created.
+
 The ACI recording has a 10-second 1 kHz leader before each data range, followed
 by the ACI start marker and MSB-first data. WAV audio is 8-bit mono PCM; `-wr`
 sets the sample rate and `-wi` inverts the signal. ACI tapes have no embedded
@@ -45,7 +50,14 @@ default 2 KB workspace. Other statements and expression forms fail explicitly;
 arrays, strings as variables, `INPUT`, and alternate memory sizes are not
 implemented in this first stage.
 
-This implementation targets the documented Woz BASIC workspace and line
-encoding. The uploaded BASIC image was used only as a local reference; no
-interpreter image is bundled in the project. The supplied example programs use
+## Profile evidence
+
+`WOZ` emits the documented Woz BASIC workspace, pointer, line-record, token,
+and ACI ranges described above. The supplied 4 KB Huston interpreter image was
+used as a local reference for this one target; its display output uses `$D0F2`,
+so emulator checks required a temporary display-port alias. This reference
+does not identify the ROM revision installed in a user's Apple I, and the
+profile makes no such claim. Additional profiles will be listed only when
+separate trustworthy interpreter references establish their formats. No
+interpreter ROM is bundled in the project. Supplied example programs use
 AppleSoft BASIC and are not treated as Apple I compatibility fixtures.

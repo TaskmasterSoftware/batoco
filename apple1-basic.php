@@ -7,20 +7,28 @@ function isApple1Machine($machineType)
     return strtoupper($machineType) === "APPLE1";
 }
 
-function apple1MachineProfile($machineType)
+function apple1MachineProfile($machineType, $profileName = null)
 {
     if(!isApple1Machine($machineType))
         Error("No Apple I BASIC profile is defined for ".$machineType.".");
 
-    return array(
-        "name" => "Apple I",
-        "basic" => "Woz BASIC documented subset",
-        "lowMemoryStart" => 0x004A,
-        "lowMemoryEnd" => 0x00FF,
-        "programStart" => 0x0800,
-        "programEnd" => 0x1000,
-        "programPointer" => 0x00CA
+    $profiles = array(
+        "WOZ" => array(
+            "name" => "Apple I",
+            "basic" => "Woz BASIC documented subset (WOZ profile)",
+            "lowMemoryStart" => 0x004A,
+            "lowMemoryEnd" => 0x00FF,
+            "programStart" => 0x0800,
+            "programEnd" => 0x1000,
+            "programPointer" => 0x00CA
+        )
     );
+    $profileName = $profileName === null || trim($profileName) === ""
+        ? "WOZ"
+        : strtoupper(trim($profileName));
+    if(!isset($profiles[$profileName]))
+        Error("Unknown Apple I BASIC profile '".$profileName."'. Supported profile: WOZ.");
+    return $profiles[$profileName];
 }
 
 function apple1NumberBytes($number, $lineNumber)
@@ -368,7 +376,10 @@ function writeApple1Outputs($basicLines, &$parseOptions)
     if($parseOptions->outputFormat !== "APPLE1")
         Error("Apple I output always creates both a raw .BAS workspace and an ACI .WAV cassette.");
 
-    $profile = apple1MachineProfile($parseOptions->machineType);
+    $profileName = isset($parseOptions->apple1BasicProfile)
+        ? $parseOptions->apple1BasicProfile
+        : null;
+    $profile = apple1MachineProfile($parseOptions->machineType, $profileName);
     if($parseOptions->verboseMode)
         echo "Using ".$profile["name"]." ".$profile["basic"].PHP_EOL;
 
