@@ -215,6 +215,40 @@ The Replit VICE package provides these; other systems may need a local VICE ROM
 setup. ROMs are not copied into the repository. Generated disks and emulator
 logs stay in the ignored `generated-artifacts/` directory.
 
+The Oric integration check builds a pinned, headless version of the
+[Phosphoric emulator](https://github.com/benedictemarty/Phosphoric), loads a
+generated TAP with its fast loader on each machine profile, and checks the text
+screen after BASIC runs it:
+
+```sh
+ORIC1_ROM_PATH=/path/to/basic10.rom \
+ATMOS_ROM_PATH=/path/to/basic11b.rom \
+python3 tests/oric-emulator.py
+```
+
+It requires Git, a C compiler, `make`, PHP, and legally obtained 16 KB Oric-1
+BASIC 1.0 and Atmos BASIC 1.1 ROM images. Phosphoric source is fetched at a
+pinned revision and built without SDL, so no display server is needed. ROMs
+must be supplied locally and are never downloaded or copied into the
+repository. Emulator sources, generated TAP files, build outputs, and captured
+screens stay in the ignored `generated-artifacts/oric-emulator/` directory.
+
+Use `--model oric1` or `--model atmos` to run just one model with its corresponding
+ROM variable. Missing ROMs and incompatible entry signatures fail explicitly;
+the default run requires both models. The entry signature identifies a ROM
+family, not an exact revision. On the supplied images, the test displayed
+`ORIC-1 EMULATOR PASS` under **Oric Extended BASIC V1.0** and
+`ATMOS EMULATOR PASS` under **Oric Ext.Basic 1.22uk** (a modified Atmos ROM).
+Both returned to `Ready` without BASIC errors. Stock Atmos BASIC 1.1 has not
+been verified with these supplied images.
+
+This is an emulator fast-import/execution check, not a cassette-signal test:
+Phosphoric injects the TAP data and repairs BASIC line links before typing
+`RUN`. It therefore does not prove that tape pulses, ROM cassette routines, or
+the generated next-line pointers work unmodified on hardware. Byte-level
+pointer checks remain in `php tests/run.php`. The emulator log and final screen
+for each model are saved alongside the generated TAP files for inspection.
+
 ## BBC profiles
 
 | Machine option | BASIC ROM | UEF target | Default tape load/exec address |
