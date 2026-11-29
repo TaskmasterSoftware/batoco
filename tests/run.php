@@ -1712,6 +1712,43 @@ try {
         'Apple II tokenizes FOR/NEXT, literal PRINT, IF comparisons, and line targets'
     );
 
+    $apple2StringFixture = $root . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR
+        . 'fixtures' . DIRECTORY_SEPARATOR . 'apple2-strings.bas';
+    $apple2StringInput = $writeFixture(
+        'apple2-strings.bas',
+        file_get_contents($apple2StringFixture)
+    );
+    $apple2StringResult = $run(
+        array($apple2StringInput, '-m', 'APPLE2', '-o', 'apple2-strings-out.bas'),
+        $work
+    );
+    $apple2StringLine = function ($number, $tokens) {
+        return chr(4 + strlen($tokens)).pack('v', $number).$tokens."\x01";
+    };
+    $apple2StringProgram =
+        $apple2StringLine(10, "\x4F\xC1\x2A\xB3\x03\x00\x72\x23"
+            ."\xD3\x40\x2A\xB8\x08\x00\x72\x23"
+            ."\xD4\x40\x2A\xB8\x08\x00\x72")
+        .$apple2StringLine(20, "\xC1\x2A\xB1\x01\x00\x72\x71\xB7\x07\x00")
+        .$apple2StringLine(30, "\xD3\x40\x71\x28\xC8\xC9\xA0\xD4\xC8\xC5\xD2\xC5\x29")
+        .$apple2StringLine(40, "\xD4\x40\x71\xD3\x40\x2D\xB0\x00\x00\x3E\xB2\x02\x00\x72"
+            ."\x12\x28\xA1\x29")
+        .$apple2StringLine(50, "\x63\xD4\x40")
+        .$apple2StringLine(55, "\x62\x22\xB1\x01\x00\x72")
+        .$apple2StringLine(60, "\x62\xC1\x2A\xB1\x01\x00\x72")
+        .$apple2StringLine(70, "\x62\x3B\xD4\x40\x72")
+        .$apple2StringLine(80, "\x62\x3C\xD3\x40\x2D\xB0\x00\x00\x3E\xB1\x01\x00\x72\x72")
+        .$apple2StringLine(90, "\x51");
+    $apple2StringBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-strings-out.bas';
+    $apple2StringBas = is_file($apple2StringBasPath)
+        ? file_get_contents($apple2StringBasPath)
+        : '';
+    $check(
+        $apple2StringResult['status'] === 0
+            && $apple2StringBas === pack('v', strlen($apple2StringProgram)).$apple2StringProgram,
+        'Apple II DIM, arrays, strings, substrings, LEN, and ASC match exact token bytes'
+    );
+
     require_once $root . DIRECTORY_SEPARATOR . 'apple2-dos33.php';
     $apple2ChainFile = str_repeat('C', 122 * 256 + 1);
     $apple2ChainDisk = apple2Dos33BuildDisk($apple2ChainFile, 'CHAIN.BAS');
@@ -1736,6 +1773,34 @@ try {
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-out.wav')
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-out.dsk'),
         'Apple II rejects unsupported statements before creating any output'
+    );
+
+    $apple2UnsupportedDimInput = $writeFixture(
+        'apple2-unsupported-dim.bas',
+        "10 DIM A$(8,2)\n"
+    );
+    $apple2UnsupportedDim = $run(
+        array($apple2UnsupportedDimInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-dim-out.bas'),
+        $work
+    );
+    $apple2UnsupportedStringInput = $writeFixture(
+        'apple2-unsupported-string.bas',
+        "10 DIM A$(8)\n20 A$=LEFT$(A$,1)\n"
+    );
+    $apple2UnsupportedString = $run(
+        array($apple2UnsupportedStringInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-string-out.bas'),
+        $work
+    );
+    $check(
+        $apple2UnsupportedDim['status'] === 2
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-dim-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-dim-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-dim-out.dsk')
+            && $apple2UnsupportedString['status'] === 2
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.dsk'),
+        'Apple II rejects unsupported array and string syntax before creating outputs'
     );
 
     $apple2OversizeLines = array();

@@ -23,9 +23,18 @@ The first version handles numbered lines in strictly increasing order from 1
 to 32767. Source lines are limited to 128 characters. It supports:
 
 - Integer assignments, with or without `LET`
-- Integer expressions with variables, parentheses, unary signs, `+`, `-`,
-  `*`, `/`, `^`, `MOD`, `AND`, `OR`, and `NOT`
-- Numeric and literal-string `PRINT` statements
+- Integer expressions with scalar variables, one-dimensional numeric array
+  elements, parentheses, unary signs, `+`, `-`, `*`, `/`, `^`, `MOD`, `AND`,
+  `OR`, and `NOT`
+- `DIM` declarations for one-dimensional numeric arrays and individual string
+  variables. DIM bounds must be literal values from 1 to 255. Numeric arrays
+  have indices from zero through the declared bound; a string bound is its
+  maximum character length. Declare each array or string before using it.
+- String-variable assignments from literals, other string variables, substring
+  reads, or concatenations using `+`
+- String `PRINT`, plus numeric `LEN(string)` and `ASC(string)` expressions.
+  String substrings use Integer BASIC's zero-based `name$(start,length)` form.
+- Numeric `PRINT` statements
 - `IF` comparisons followed by `THEN` and a line number
 - `GOTO`, `GOSUB`, `RETURN`, `FOR`, `NEXT`, `END`, and `REM`
 - Multiple statements separated by colons, except that a `REM` consumes the
@@ -33,8 +42,9 @@ to 32767. Source lines are limited to 128 characters. It supports:
 
 Unsupported commands and expression forms fail before output files are
 written. This is an initial documented subset, not a complete Integer BASIC
-interpreter or Applesoft tokenizer. In particular, the output does not support
-arrays, string variables, `INPUT`, or arbitrary multi-item `PRINT` lists.
+interpreter or Applesoft tokenizer. It does not support multidimensional or
+string arrays, substring assignment, `INPUT`, arbitrary multi-item `PRINT`
+lists, or Applesoft-only functions such as `LEFT$`, `RIGHT$`, and `MID$`.
 
 Apple II Integer BASIC uses signed 16-bit integers. The converter limits the
 tokenized program to the default `$0800–$95FF` BASIC workspace of a 48 KB

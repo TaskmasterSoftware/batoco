@@ -36,6 +36,164 @@ function apple2IntegerBasicVariableBytes($name, $lineNumber)
     return $encoded;
 }
 
+function apple2IntegerBasicStringVariableBytes($name, $lineNumber)
+{
+    $name = strtoupper($name);
+    if(!preg_match('/^([A-Z][A-Z0-9]*)\$$/', $name, $match))
+        Error("Apple II Integer BASIC line ".$lineNumber." has an unsupported string variable name '".$name."'.");
+    return apple2IntegerBasicVariableBytes($match[1], $lineNumber)."\x40";
+}
+
+function apple2IntegerBasicReadGroup($source, &$position, $lineNumber)
+{
+    while($position < strlen($source) && ctype_space($source[$position]))
+        $position++;
+    if($position >= strlen($source) || $source[$position] !== "(")
+        Error("Apple II Integer BASIC line ".$lineNumber." has an incomplete expression.");
+
+    $start = ++$position;
+    $depth = 1;
+    $inString = false;
+    while($position < strlen($source))
+    {
+        $character = $source[$position];
+        if($character === '"')
+            $inString = !$inString;
+        elseif(!$inString && $character === "(")
+            $depth++;
+        elseif(!$inString && $character === ")")
+        {
+            $depth--;
+            if($depth === 0)
+            {
+                $group = substr($source, $start, $position - $start);
+                $position++;
+                return $group;
+            }
+        }
+        $position++;
+    }
+    Error("Apple II Integer BASIC line ".$lineNumber." has unmatched parentheses.");
+}
+
+function apple2IntegerBasicSplitCommaArguments($source, $lineNumber)
+{
+    $arguments = array();
+    $current = "";
+    $depth = 0;
+    $inString = false;
+    for($position = 0; $position < strlen($source); $position++)
+    {
+        $character = $source[$position];
+        if($character === '"')
+            $inString = !$inString;
+        elseif(!$inString && $character === "(")
+            $depth++;
+        elseif(!$inString && $character === ")")
+            $depth--;
+
+        if($character === "," && !$inString && $depth === 0)
+        {
+            if(trim($current) === "")
+                Error("Apple II Integer BASIC line ".$lineNumber." has an empty comma-separated argument.");
+            $arguments[] = trim($current);
+            $current = "";
+        }
+        else
+            $current .= $character;
+    }
+    if($inString || $depth !== 0)
+        Error("Apple II Integer BASIC line ".$lineNumber." has unmatched string or parentheses in its arguments.");
+    if(trim($current) === "")
+        Error("Apple II Integer BASIC line ".$lineNumber." has an empty comma-separated argument.");
+    $arguments[] = trim($current);
+    return $arguments;
+}
+
+function apple2IntegerBasicStringExpressionBytes($source, $lineNumber)
+{
+    $source = strtoupper(trim($source));
+    $bytes = "";
+    $position = 0;
+    $length = strlen($source);
+    $expectingValue = true;
+
+    while($position < $length)
+    {
+        if(ctype_space($source[$position]))
+        {
+            $position++;
+            continue;
+        }
+        if($source[$position] === '"')
+        {
+            if(!$expectingValue)
+                Error("Apple II Integer BASIC line ".$lineNumber." has an invalid string expression.");
+            $end = strpos($source, '"', $position + 1);
+            if($end === false)
+                Error("Apple II Integer BASIC line ".$lineNumber." has an unterminated string.");
+            $text = substr($source, $position + 1, $end - $position - 1);
+            if(preg_match('/[^\x20-\x7E]/', $text))
+                Error("Apple II Integer BASIC line ".$lineNumber." contains a non-ASCII string character.");
+            $encodedText = "";
+            foreach(str_split($text) as $character)
+                $encodedText .= chr(ord($character) | 0x80);
+            $bytes .= "\x28".$encodedText."\x29";
+            $position = $end + 1;
+            $expectingValue = false;
+            continue;
+        }
+        if(preg_match('/\G([A-Z][A-Z0-9]*\$)/', $source, $match, 0, $position))
+        {
+            if(!$expectingValue)
+                Error("Apple II Integer BASIC line ".$lineNumber." has an invalid string expression.");
+            $name = $match[1];
+            $position += strlen($name);
+            $bytes .= apple2IntegerBasicStringVariableBytes($name, $lineNumber);
+            $groupPosition = $position;
+            while($groupPosition < $length && ctype_space($source[$groupPosition]))
+                $groupPosition++;
+            if($groupPosition < $length && $source[$groupPosition] === "(")
+            {
+                $position = $groupPosition;
+                $arguments = apple2IntegerBasicSplitCommaArguments(
+                    apple2IntegerBasicReadGroup($source, $position, $lineNumber),
+                    $lineNumber
+                );
+                if(count($arguments) !== 2)
+                    Error("Apple II Integer BASIC line ".$lineNumber." string substrings need a start and length.");
+                $bytes .= "\x2D"
+                    .apple2IntegerBasicExpressionBytes($arguments[0], $lineNumber)
+                    ."\x3E"
+                    .apple2IntegerBasicExpressionBytes($arguments[1], $lineNumber)
+                    ."\x72";
+            }
+            $expectingValue = false;
+            continue;
+        }
+        if($source[$position] === "(")
+        {
+            if(!$expectingValue)
+                Error("Apple II Integer BASIC line ".$lineNumber." has an invalid string expression.");
+            $group = apple2IntegerBasicReadGroup($source, $position, $lineNumber);
+            $bytes .= "\x22".apple2IntegerBasicStringExpressionBytes($group)."\x72";
+            $expectingValue = false;
+            continue;
+        }
+        if($source[$position] === "+" && !$expectingValue)
+        {
+            $bytes .= "\x12";
+            $position++;
+            $expectingValue = true;
+            continue;
+        }
+        Error("Apple II Integer BASIC line ".$lineNumber." has unsupported string expression syntax near '".$source[$position]."'.");
+    }
+    if($bytes === "" || $expectingValue)
+        Error("Apple II Integer BASIC line ".$lineNumber." has an incomplete string expression.");
+    return $bytes;
+}
+
 function apple2IntegerBasicExpressionBytes($source, $lineNumber)
 {
     $source = strtoupper($source);
@@ -63,10 +221,27 @@ function apple2IntegerBasicExpressionBytes($source, $lineNumber)
             continue;
         }
 
-        if(preg_match('/\G([A-Z][A-Z0-9]*)/', $source, $match, 0, $position))
+        if(preg_match('/\G([A-Z][A-Z0-9]*)(\$?)/', $source, $match, 0, $position))
         {
             $word = $match[1];
-            if(in_array($word, array("AND", "MOD", "OR"), true))
+            $stringSuffix = $match[2];
+            $matchedLength = strlen($match[0]);
+            if(in_array($word, array("LEN", "ASC"), true) && $stringSuffix === "")
+            {
+                if(!$expectingValue)
+                    Error("Apple II Integer BASIC line ".$lineNumber." has an invalid numeric expression.");
+                $position += $matchedLength;
+                $group = apple2IntegerBasicReadGroup($source, $position, $lineNumber);
+                $tokens[] = array(
+                    "value",
+                    ($word === "LEN" ? "\x3B" : "\x3C")
+                        .apple2IntegerBasicStringExpressionBytes($group, $lineNumber)
+                        ."\x72"
+                );
+                $expectingValue = false;
+                continue;
+            }
+            if(in_array($word, array("AND", "MOD", "OR"), true) && $stringSuffix === "")
             {
                 if($expectingValue)
                     Error("Apple II Integer BASIC line ".$lineNumber." has an invalid numeric expression.");
@@ -74,7 +249,7 @@ function apple2IntegerBasicExpressionBytes($source, $lineNumber)
                 $tokens[] = array("operator", chr($operatorTokens[$word]));
                 $expectingValue = true;
             }
-            elseif($word === "NOT")
+            elseif($word === "NOT" && $stringSuffix === "")
             {
                 if(!$expectingValue)
                     Error("Apple II Integer BASIC line ".$lineNumber." has an invalid numeric expression.");
@@ -84,10 +259,27 @@ function apple2IntegerBasicExpressionBytes($source, $lineNumber)
             {
                 if(!$expectingValue)
                     Error("Apple II Integer BASIC line ".$lineNumber." has an invalid numeric expression.");
-                $tokens[] = array("value", apple2IntegerBasicVariableBytes($word, $lineNumber));
+                if($stringSuffix !== "")
+                    Error("Apple II Integer BASIC line ".$lineNumber." uses a string variable in a numeric expression.");
+                $variableBytes = apple2IntegerBasicVariableBytes($word, $lineNumber);
+                $position += $matchedLength;
+                $groupPosition = $position;
+                while($groupPosition < $length && ctype_space($source[$groupPosition]))
+                    $groupPosition++;
+                if($groupPosition < $length && $source[$groupPosition] === "(")
+                {
+                    $position = $groupPosition;
+                    $index = apple2IntegerBasicReadGroup($source, $position, $lineNumber);
+                    if(strpos($index, ",") !== false)
+                        Error("Apple II Integer BASIC line ".$lineNumber." supports only one-dimensional numeric arrays.");
+                    $variableBytes .= "\x2A".apple2IntegerBasicExpressionBytes($index, $lineNumber)."\x72";
+                }
+                $tokens[] = array("value", $variableBytes);
                 $expectingValue = false;
             }
-            $position += strlen($word);
+            if(in_array($word, array("AND", "MOD", "OR"), true) && $stringSuffix === ""
+                || $word === "NOT" && $stringSuffix === "")
+                $position += $matchedLength;
             continue;
         }
 
@@ -246,6 +438,31 @@ function apple2IntegerBasicStatementBytes($source, $lineNumber)
         return "\x5D".$encoded;
     }
 
+    if(preg_match('/^DIM\s+(.+)$/i', $source, $match))
+    {
+        $dimensions = apple2IntegerBasicSplitCommaArguments($match[1], $lineNumber);
+        $bytes = "\x4F";
+        foreach($dimensions as $index => $dimension)
+        {
+            if(!preg_match('/^([A-Z][A-Z0-9]*)(\$?)\s*\(\s*(\d+)\s*\)$/i', $dimension, $dimensionMatch))
+                Error("Apple II Integer BASIC line ".$lineNumber." uses unsupported DIM syntax: ".$dimension);
+            $name = strtoupper($dimensionMatch[1]);
+            $isString = $dimensionMatch[2] === "$";
+            $size = (int)$dimensionMatch[3];
+            if($size < 1 || $size > 255)
+                Error("Apple II Integer BASIC line ".$lineNumber." DIM sizes must be in the range 1 to 255.");
+            $bytes .= ($isString
+                ? apple2IntegerBasicStringVariableBytes($name."$", $lineNumber)
+                : apple2IntegerBasicVariableBytes($name, $lineNumber))
+                ."\x2A"
+                .apple2IntegerBasicNumberBytes($size, $lineNumber)
+                ."\x72";
+            if($index < count($dimensions) - 1)
+                $bytes .= "\x23";
+        }
+        return $bytes;
+    }
+
     if(preg_match('/^END$/i', $source))
         return "\x51";
     if(preg_match('/^RETURN$/i', $source))
@@ -298,6 +515,12 @@ function apple2IntegerBasicStatementBytes($source, $lineNumber)
                 $encoded .= chr(ord($character) | 0x80);
             return "\x61\x28".$encoded."\x29";
         }
+        $stringProbe = $value;
+        while(isset($stringProbe[0]) && $stringProbe[0] === "(")
+            $stringProbe = ltrim(substr($stringProbe, 1));
+        if($value !== "" && (isset($stringProbe[0]) && $stringProbe[0] === '"'
+            || preg_match('/^[A-Z][A-Z0-9]*\$/i', $stringProbe)))
+            return "\x63".apple2IntegerBasicStringExpressionBytes($value, $lineNumber);
         return "\x62".apple2IntegerBasicExpressionBytes($value, $lineNumber);
     }
 
@@ -307,12 +530,55 @@ function apple2IntegerBasicStatementBytes($source, $lineNumber)
         $explicitLet = true;
         $source = preg_replace('/^LET\s+/i', '', $source, 1);
     }
-    if(preg_match('/^([A-Z][A-Z0-9]*)\s*=\s*(.+)$/i', $source, $match))
+    if(preg_match('/^([A-Z][A-Z0-9]*)(\$?)/i', $source, $match))
     {
-        return ($explicitLet ? "\x5E" : "")
-            .apple2IntegerBasicVariableBytes($match[1], $lineNumber)
-            ."\x71"
-            .apple2IntegerBasicExpressionBytes($match[2], $lineNumber);
+        $name = strtoupper($match[1]);
+        $isString = $match[2] === "$";
+        $position = strlen($match[0]);
+        $left = substr($source, $position);
+        $subscript = false;
+        $leftPosition = 0;
+        while($leftPosition < strlen($left) && ctype_space($left[$leftPosition]))
+            $leftPosition++;
+        if($leftPosition < strlen($left) && $left[$leftPosition] === "(")
+        {
+            if($isString)
+                Error("Apple II Integer BASIC line ".$lineNumber." does not support substring assignment.");
+            $leftPosition = 0;
+            $index = apple2IntegerBasicReadGroup($left, $leftPosition, $lineNumber);
+            if(strpos($index, ",") !== false)
+                Error("Apple II Integer BASIC line ".$lineNumber." supports only one-dimensional numeric arrays.");
+            $subscript = true;
+            $left = substr($left, $leftPosition);
+        }
+        if(preg_match('/^\s*=\s*(.+)$/s', $left, $assignment))
+        {
+            if($isString)
+            {
+                $target = apple2IntegerBasicStringVariableBytes($name."$", $lineNumber);
+                $value = apple2IntegerBasicStringExpressionBytes($assignment[1], $lineNumber);
+            }
+            else
+            {
+                $target = apple2IntegerBasicVariableBytes($name, $lineNumber);
+                if($subscript)
+                {
+                    $subscriptSource = substr($source, $position);
+                    $subscriptPosition = 0;
+                    while($subscriptPosition < strlen($subscriptSource)
+                        && ctype_space($subscriptSource[$subscriptPosition]))
+                        $subscriptPosition++;
+                    $arrayIndex = apple2IntegerBasicReadGroup(
+                        $subscriptSource,
+                        $subscriptPosition,
+                        $lineNumber
+                    );
+                    $target .= "\x2A".apple2IntegerBasicExpressionBytes($arrayIndex, $lineNumber)."\x72";
+                }
+                $value = apple2IntegerBasicExpressionBytes($assignment[1], $lineNumber);
+            }
+            return ($explicitLet ? "\x5E" : "").$target."\x71".$value;
+        }
     }
 
     Error("Apple II Integer BASIC line ".$lineNumber." uses syntax outside the supported subset: ".$source);
