@@ -1235,6 +1235,31 @@ try {
         $check(strpos($result['output'], 'Using ' . $profileName . ' Extended BASIC ' . $basicVersion) !== false,
             $label . ' selects the documented Extended BASIC profile');
     }
+    $oricMaxName = 'ORIC-NAME-1234567';
+    $oricMaxNameResult = $run(
+        array($oricInput, '-m', 'ATMOS', '-n', $oricMaxName, '-o', 'oric-max-name.tap'),
+        $work
+    );
+    $oricMaxNameTap = is_file($work . DIRECTORY_SEPARATOR . 'oric-max-name.tap')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'oric-max-name.tap')
+        : '';
+    $check(
+        $oricMaxNameResult['status'] === 0
+            && strlen($oricMaxName) === 17
+            && substr($oricMaxNameTap, 13, 18) === $oricMaxName . "\0",
+        'Oric accepts and preserves a 17-character name in the TAP header'
+    );
+    foreach (array(
+        array('ORIC-NAME-12345678', 'oric-too-long-name.tap', '18-character'),
+        array("ORIC-NAME-\x01", 'oric-control-name.tap', 'non-printable')
+    ) as $invalidOricName) {
+        list($name, $filename, $description) = $invalidOricName;
+        $result = $run(array($oricInput, '-m', 'ATMOS', '-n', $name, '-o', $filename), $work);
+        $check(
+            $result['status'] === 2 && !file_exists($work . DIRECTORY_SEPARATOR . $filename),
+            'Oric rejects a ' . $description . ' name before creating output'
+        );
+    }
     $oricAlias = $run(array($oricInput, '-m', 'Oric', '-o', 'oric-alias.tap'), $work);
     $check($oricAlias['status'] === 0, 'Oric shorthand selects the Oric-1 BASIC profile');
     $oricRaw = $run(array($oricInput, '-m', 'ATMOS', '-r', '-o', 'oric-raw.bin'), $work);
