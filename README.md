@@ -19,7 +19,7 @@ php batoco.php input.bas [options]
 
 The input file comes first. Use `-m` to select a machine:
 
-`SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
+`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
@@ -32,6 +32,11 @@ The input file comes first. Use `-m` to select a machine:
 `Apple IIe`, `Apple IIc`, `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC
 model numbers `464`, `664`,
 and `6128` are also accepted.
+
+`SPECTRUM` keeps the existing 48K-compatible profile. `SPECTRUM16K` (also
+accepted as `Spectrum 16K`) uses the same BASIC tokens and tape formats but
+rejects a program and preloaded variables over 9,013 bytes. This limit does
+not predict runtime variable or stack use.
 
 Examples:
 

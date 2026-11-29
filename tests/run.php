@@ -617,6 +617,29 @@ try {
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
     $checkFileHash('spectrum.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
 
+    $result = $run(array($input, '-m', 'Spectrum 16K', '-o', 'spectrum-16k.tap'), $work);
+    $check($result['status'] === 0, 'Spectrum 16K accepts programs within its RAM limit');
+    $checkFileHash('spectrum-16k.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
+
+    $spectrum16kLongLines = array();
+    for ($lineIndex = 1; $lineIndex <= 45; $lineIndex++) {
+        $spectrum16kLongLines[] = ($lineIndex * 10) . ' REM ' . str_repeat('A', 210);
+    }
+    $spectrum16kLongInput = $writeFixture(
+        'spectrum-16k-too-large.bas',
+        implode("\n", $spectrum16kLongLines) . "\n"
+    );
+    $spectrum16kTooLarge = $run(
+        array($spectrum16kLongInput, '-m', 'SPECTRUM16K', '-o', 'spectrum-16k-too-large.tap'),
+        $work
+    );
+    $check(
+        $spectrum16kTooLarge['status'] === 2
+            && strpos($spectrum16kTooLarge['output'], 'approximate 9,013-byte BASIC area') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'spectrum-16k-too-large.tap'),
+        'Spectrum 16K rejects stored programs beyond its approximate BASIC area'
+    );
+
     $result = $run(array($input, '-m', 'ZX81', '-o', 'zx81.p'), $work);
     $check($result['status'] === 0, 'ZX81 conversion succeeds');
     $checkFileHash('zx81.p', 'eb22edc2ce555644ef9d7335b0d805df59a6f9356efc9693ea0fb2ce46d5ef14');

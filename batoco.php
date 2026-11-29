@@ -173,12 +173,12 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C\n";
+    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
     echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
-    echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
+    echo "        -z      output TZX file (only supported for Spectrum, including SPECTRUM16K, and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
     echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
@@ -311,9 +311,9 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C)
+// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
-// z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
+// z=on                     : output a TZX file (only supported for Spectrum, including SPECTRUM16K, or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
 // w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple IIc has no built-in cassette port)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
@@ -458,6 +458,7 @@ define("DEFAULT_OUTPUT_ATARI", "out.bas");
 define("DEFAULT_OUTPUT_ATOM", "out.bin");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
+define("SPECTRUM16K_MAX_BASIC_BYTES", 0x8000 - 0x5CCB);
 
 //Common BASIC V2 keywords in token order, the first is token $80. Like the real tokeniser, the first keyword in this
 //order that matches is used, which is why TOTAL becomes TO + TAL and GOTO is found before GO.
@@ -481,6 +482,8 @@ function normalizeMachineType($machineType)
     if($compact == "PETCBM")
         Error("Choose -m PET for BASIC 2.0 or -m CBM for BASIC 4.0.");
     $aliases = array(
+        "SPECTRUM16K" => "SPECTRUM16K",
+        "ZXSPECTRUM16K" => "SPECTRUM16K",
         "VIC20" => "VIC20",
         "PLUS4" => "PLUS4",
         "COMMODORE64" => "C64",
@@ -2219,6 +2222,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
     switch ($parseOptions->machineType)
     {
         case "SPECTRUM" :
+        case "SPECTRUM16K" :
             initSpectrumArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
             $parseOptions->caseSensitive = true;
@@ -2430,7 +2434,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C");
         }
 }
 
@@ -2443,6 +2447,7 @@ function checkOutputFile(&$parseOptions)
         switch ($parseOptions->machineType)
         {
             case "SPECTRUM" :
+            case "SPECTRUM16K" :
             case "TIMEX" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
                 break;
@@ -2522,11 +2527,11 @@ function checkOutputFile(&$parseOptions)
         switch (strtoupper($Extension))
         {
             case "TAP":
-                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT") and !isOricMachine($parseOptions->machineType))
+                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "SPECTRUM16K") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT") and !isOricMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "TZX":
-                if($parseOptions->machineType !== "SPECTRUM" and $parseOptions->machineType !== "TIMEX")
+                if($parseOptions->machineType !== "SPECTRUM" and $parseOptions->machineType !== "SPECTRUM16K" and $parseOptions->machineType !== "TIMEX")
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "P":
@@ -4056,7 +4061,7 @@ $parseOptions->setLabelModeIncrement = 2;
 $parseOptions->setLabelsModeStartLineNumber = 10;
 $parseOptions->inputFilename = "default.txt";
 $parseOptions->outputFormat = "TAP";
-$parseOptions->machineType = "SPECTRUM"; //This would allow for greater range of machine types SPECTRUM16K,SPECTRUM48K,LAMBDA1,LAMBDA2,etc for users to code for
+$parseOptions->machineType = "SPECTRUM"; //Default Spectrum profile uses the existing 48K-compatible BASIC format
 $parseOptions->subMachine = "SPECTRUM"; //While internally the submachine treats them alike where needed
 $parseOptions->caseSensitive = true; //ZX80,ZX81 and Lambda only do upper case, these would be false
 $parseOptions->firstLineNum = -1;
@@ -5477,6 +5482,17 @@ fclose($OutputFile);
 
 //On the Spectrum family the variables follow the program in the same block, the header says where the program ends
 $parseOptions->programLength = -1;
+if($parseOptions->machineType === "SPECTRUM16K"
+    && in_array($parseOptions->outputFormat, array("TAP", "RAW", "DOS"), true))
+{
+    clearstatcache();
+    $storedBasicBytes = filesize($parseOptions->outputFilename) + count($parseOptions->VARS);
+    if($storedBasicBytes > SPECTRUM16K_MAX_BASIC_BYTES)
+    {
+        @unlink($parseOptions->outputFilename);
+        Error("Spectrum 16K program and stored variables exceed the approximate 9,013-byte BASIC area.");
+    }
+}
 if(count($parseOptions->VARS) > 0 && $parseOptions->subMachine == "SPECTRUM" && in_array($parseOptions->outputFormat, array("TAP","RAW","DOS")))
 {
     clearstatcache();
@@ -5513,7 +5529,7 @@ switch($parseOptions->outputFormat)
 if($parseOptions->outputTZX)
 {
     //SAnitY ChEckS
-    if($parseOptions->machineType != "SPECTRUM" and $parseOptions->machineType != "TIMEX")
+    if($parseOptions->machineType != "SPECTRUM" and $parseOptions->machineType != "SPECTRUM16K" and $parseOptions->machineType != "TIMEX")
         Error("TZX file type is only supported for SPECTRUM and TIMEX Tape based outputs.");
     else
         prependTZXHeader($parseOptions);
