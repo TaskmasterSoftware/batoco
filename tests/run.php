@@ -1277,6 +1277,105 @@ try {
         );
     }
 
+    $apple1Input = $writeFixture('apple1-sample.bas', "10 PRINT \"HI\"\n20 END\n");
+    $apple1Result = $run(
+        array($apple1Input, '-m', 'APPLE1', '-o', 'apple1-sample.bas'),
+        $work
+    );
+    $apple1Program = "\x09\x0A\x00\x61\x28\xC8\xC9\x29\x01"
+        ."\x05\x14\x00\x51\x01";
+    $apple1ExpectedWorkspace = str_repeat("\0", 2048 - strlen($apple1Program)).$apple1Program;
+    $apple1WorkspacePath = $work . DIRECTORY_SEPARATOR . 'apple1-sample.bas';
+    $apple1Workspace = is_file($apple1WorkspacePath) ? file_get_contents($apple1WorkspacePath) : '';
+    $apple1WavPath = $work . DIRECTORY_SEPARATOR . 'apple1-sample.wav';
+    $apple1Wav = is_file($apple1WavPath) ? file_get_contents($apple1WavPath) : '';
+    $check(
+        $apple1Result['status'] === 0
+            && $apple1Workspace === $apple1ExpectedWorkspace
+            && strlen($apple1Workspace) === 2048,
+        'Apple I creates a 2 KB workspace with Woz BASIC statement bytes'
+    );
+
+    $apple1LowMemory = str_repeat("\0", 0x00FF - 0x004A + 1);
+    $apple1LowMemory = substr_replace($apple1LowMemory, pack('v2', 0x0800, 0x1000), 0, 4);
+    $apple1ProgramStart = 0x1000 - strlen($apple1Program);
+    $apple1LowMemory = substr_replace(
+        $apple1LowMemory,
+        pack('v', $apple1ProgramStart),
+        0x00CA - 0x004A,
+        2
+    );
+    $apple1ExpectedTicks = 1000000 + 2 * (10000000 + 840) + 1000000;
+    foreach (array($apple1LowMemory, $apple1ExpectedWorkspace) as $apple1TapeRange) {
+        for ($byteIndex = 0; $byteIndex < strlen($apple1TapeRange); $byteIndex++) {
+            $byte = ord($apple1TapeRange[$byteIndex]);
+            for ($bit = 7; $bit >= 0; $bit--) {
+                $apple1ExpectedTicks += (($byte >> $bit) & 1) ? 1000 : 500;
+            }
+        }
+    }
+    $apple1ExpectedSamples = (int)round($apple1ExpectedTicks * 44100 / 1000000);
+    $apple1WavValid = strlen($apple1Wav) >= 44
+        && substr($apple1Wav, 0, 4) === 'RIFF'
+        && substr($apple1Wav, 8, 4) === 'WAVE'
+        && unpack('v', substr($apple1Wav, 22, 2))[1] === 1
+        && unpack('V', substr($apple1Wav, 24, 4))[1] === 44100
+        && unpack('v', substr($apple1Wav, 34, 2))[1] === 8
+        && unpack('V', substr($apple1Wav, 40, 4))[1] === $apple1ExpectedSamples
+        && strlen($apple1Wav) === 44 + $apple1ExpectedSamples + ($apple1ExpectedSamples % 2);
+    $check($apple1WavValid, 'Apple I WAV stores both ACI ranges with valid PCM timing and headers');
+
+    $apple1Alias = $run(
+        array($apple1Input, '-m', 'Apple I', '-o', 'apple1-alias.bas'),
+        $work
+    );
+    $check(
+        $apple1Alias['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple1-alias.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple1-alias.wav'),
+        'Apple I display-name alias creates both output files'
+    );
+
+    $apple1UnsupportedInput = $writeFixture('apple1-unsupported.bas', "10 DATA 1\n");
+    $apple1Unsupported = $run(
+        array($apple1UnsupportedInput, '-m', 'APPLE1', '-o', 'apple1-unsupported.bas'),
+        $work
+    );
+    $check(
+        $apple1Unsupported['status'] === 2
+            && strpos($apple1Unsupported['output'], 'outside the supported documented subset') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-unsupported.wav'),
+        'Apple I rejects syntax outside the documented subset before creating outputs'
+    );
+
+    $apple1OutOfOrderInput = $writeFixture('apple1-out-of-order.bas', "20 END\n10 END\n");
+    $apple1OutOfOrder = $run(
+        array($apple1OutOfOrderInput, '-m', 'APPLE1', '-o', 'apple1-out-of-order.bas'),
+        $work
+    );
+    $check($apple1OutOfOrder['status'] === 2, 'Apple I rejects non-increasing line numbers');
+
+    $apple1OversizeLines = array();
+    for ($lineIndex = 1; $lineIndex <= 11; $lineIndex++) {
+        $apple1OversizeLines[] = ($lineIndex * 10) . ' REM ' . str_repeat('A', 190);
+    }
+    $apple1OversizeInput = $writeFixture(
+        'apple1-oversize.bas',
+        implode("\n", $apple1OversizeLines) . "\n"
+    );
+    $apple1Oversize = $run(
+        array($apple1OversizeInput, '-m', 'APPLE1', '-o', 'apple1-oversize.bas'),
+        $work
+    );
+    $check(
+        $apple1Oversize['status'] === 2
+            && strpos($apple1Oversize['output'], 'exceeds the default 2 KB program workspace') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-oversize.wav'),
+        'Apple I rejects programs exceeding its default workspace'
+    );
+
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
     foreach (array(
         'Oric-1' => array('ORIC1', '1.0'),

@@ -2,9 +2,9 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Amstrad CPC
-Locomotive BASIC, MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and
-Oric Extended BASIC 1.0/1.1.
+Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Apple I Woz
+BASIC's documented subset, Amstrad CPC Locomotive BASIC, MSX BASIC 1.0/2.0,
+Atari BASIC Revisions A, B, and C, and Oric Extended BASIC 1.0/1.1.
 
 ## Requirements
 
@@ -23,10 +23,10 @@ The input file comes first. Use `-m` to select a machine:
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
-`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, or `ATMOS`.
+`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, `ATMOS`, or `APPLE1`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
-`Acorn Electron`,
+`Acorn Electron`, `Apple I`, `Apple-1`,
 `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC model numbers `464`, `664`,
 and `6128` are also accepted.
 
@@ -54,6 +54,9 @@ php batoco.php input.bas -m BBCMICRO -o demo.bbc
 
 # Create an Acorn Atom BASIC memory file and UEF cassette image
 php batoco.php input.bas -m ACORNATOM -n DEMO -o demo.bin
+
+# Create an Apple I BASIC workspace and ACI WAV recording
+php batoco.php input.bas -m APPLE1 -o demo.bas
 
 # Create a tokenized CPC BASIC file with an AMSDOS header
 php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
@@ -106,6 +109,14 @@ cassette name defaults to the output basename and is limited to six characters;
 `-n` overrides it. Mount the CAS image, enter `CLOAD"DEMO"` using its internal
 name, then type `RUN`. The CAS file is an emulator cassette image, not a
 waveform recording. See [MSX output and format notes](documentation/MSX-support.md).
+
+Apple I output always creates both a raw 2 KB BASIC workspace `.bas` file and
+an Apple Cassette Interface `.wav` recording. The WAV contains the low-memory
+housekeeping range and the complete `$0800–$0FFF` BASIC workspace. After loading
+both ACI ranges, enter `E2B3R` to warm-start BASIC, then type `RUN`. The initial
+implementation supports a documented subset of Woz BASIC and rejects other
+syntax rather than emitting an unverified tape. See
+[Apple I output and format notes](documentation/Apple-I-support.md).
 
 ## Oric profiles
 
