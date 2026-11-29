@@ -3,11 +3,11 @@ name: Oric emulator verification
 description: Distinguish original Oric BASIC ROMs from Atmos derivatives and fast-import checks from cassette fidelity.
 ---
 
-Do not treat Atmos-compatible ROM signatures as proof of a stock BASIC 1.1 revision. The supplied BASIC 1.2/1.21/1.22 ROM collection consists of modified Atmos-family images; a separate BASIC 1.0 image was needed for Oric-1.
+Do not treat Atmos-compatible ROM signatures or version text alone as proof of a stock BASIC 1.1 revision. Require an independently catalogued whole-image identity as well as the live boot banner.
 
-**Why:** File names and the shared Atmos entry signature are insufficient to establish the exact ROM revision. The verified Atmos image identifies itself as BASIC 1.22uk.
+**Why:** File names and the shared Atmos entry signature previously led to a modified BASIC 1.22uk image being mistaken for stock Atmos coverage. A locally supplied UK stock image resolved the distinction; identifying one regional revision does not establish coverage of all other 1.1 images.
 
-**How to apply:** State the actual ROM banner when reporting emulator results. Use the original BASIC 1.0 image for Oric-1, and require a stock 1.1 image before claiming original Atmos ROM coverage.
+**How to apply:** Report the exact regional revision actually executed, distinguish historical modified-ROM results from new stock-ROM checks, and do not infer that a recognized but unexecuted image has passed.
 
 Phosphoric's fast loader repairs BASIC links and injects data, so successful execution is not evidence of cassette-signal fidelity or original link-pointer correctness.
 

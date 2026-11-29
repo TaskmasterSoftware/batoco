@@ -222,25 +222,55 @@ after BASIC runs them:
 
 ```sh
 ORIC1_ROM_PATH=/path/to/basic10.rom \
-ATMOS_ROM_PATH=/path/to/basic11b.rom \
+ATMOS_ROM_PATH=/path/to/bas11_uk.rom \
 python3 tests/oric-emulator.py
 ```
 
 It requires Git, a C compiler, `make`, PHP, and legally obtained 16 KB Oric-1
-BASIC 1.0 and Atmos BASIC 1.1 ROM images. Phosphoric source is fetched at a
-pinned revision and built without SDL, so no display server is needed. ROMs
+BASIC 1.0 and stock Atmos BASIC 1.1 ROM images. Phosphoric source is fetched at
+a pinned revision and built without SDL, so no display server is needed. ROMs
 must be supplied locally and are never downloaded or copied into the
-repository. Emulator sources, generated TAP files, build outputs, and captured
-screens stay in the ignored `generated-artifacts/oric-emulator/` directory.
+repository. The runner checks each ROM's boot banner in addition to its shared
+entry signature, and checks the full stock Atmos ROM's SHA-1 against known
+identities from [MAME's Oric ROM metadata](https://github.com/mamedev/mame/blob/master/src/mame/tangerine/oric.cpp).
+An Atmos-family image does not count as BASIC 1.1 merely because it starts at
+the expected address or contains a matching banner. Emulator sources, generated TAP
+files, build outputs, and captured screens stay in the ignored
+`generated-artifacts/oric-emulator/` directory.
 
-Use `--model oric1` or `--model atmos` to run just one model with its corresponding
-ROM variable. Missing ROMs and incompatible entry signatures fail explicitly;
-the default run requires both models. The entry signature identifies a ROM
-family, not an exact revision. On the supplied images, the test displayed
-`ORIC-1 EMULATOR PASS` under **Oric Extended BASIC V1.0** and
-`ATMOS EMULATOR PASS` under **Oric Ext.Basic 1.22uk** (a modified Atmos ROM).
-Both returned to `Ready` without BASIC errors. Stock Atmos BASIC 1.1 has not
-been verified with these supplied images.
+Use `--model oric1` or `--model atmos` to run just one model with its
+corresponding ROM variable. The default run requires both profiles. To keep the
+modified-ROM result separate, optionally set `ATMOS_MODIFIED_ROM_PATH` to a
+legally obtained modified Atmos image and run `--model atmos-modified`; when
+that variable is set, the default run also checks it as an additional profile.
+This profile requires the `Oric Ext.Basic 1.22uk` boot banner, while
+`ATMOS_ROM_PATH` must identify stock BASIC 1.1 (`V1.1uk` or `V1.1`). The Oric-1 profile
+requires `Oric Extended BASIC V1.0`. The entry signature identifies a ROM
+family, not an exact revision; the boot-screen check requires both the Oric
+and BASIC labels plus the exact version number. The test asserts the generated
+program's output and return to `Ready` under each identified revision, and
+saves the identity screen separately from the execution captures. The
+previously supplied modified image identified itself as **Oric Ext.Basic
+1.22uk**, displayed `ATMOS EMULATOR PASS`, and returned to `Ready`; that result
+is modified-ROM coverage, not stock Atmos BASIC 1.1 coverage.
+
+Exact revision coverage:
+
+| ROM revision | Identity | Execution coverage |
+| --- | --- | --- |
+| Stock Atmos BASIC 1.1 UK | User-supplied `bas11_uk.rom`; SHA-1 `589ff66fac8e06d65af3369491faa67a71f1322a`, CRC32 `303370d1`; boot banner `ORIC EXTENDED BASIC V1.1uk` | Verified fast import and ROM signal-level `CLOAD""`; printed `ATMOS EMULATOR PASS` and returned to `Ready` without BASIC errors. Cassette-loaded bytes matched the generated TAP exactly; malformed-pointer negative control passed. |
+| Stock Atmos BASIC 1.1 (`basic11b`) | Known SHA-1 `9451a1a09d8f75944dbd6f91193fc360f1de80ac` | Recognized identity only; this separate image has not been supplied or executed here. |
+| Modified Atmos BASIC 1.22uk | Previously supplied image; boot banner `Oric Ext.Basic 1.22uk` | Historical execution result above retained separately; not rerun during the stock-ROM check because that image is not currently available. Separate optional profile uses `atmos-modified.*` output names. |
+| Oric-1 BASIC 1.0 | Previously supplied image; boot banner `Oric Extended BASIC V1.0` | Historical `ORIC-1 EMULATOR PASS` and return to `Ready`; not rerun during the stock Atmos check. |
+
+The stock UK image was supplied locally, not downloaded, and remains excluded
+from Git. Only identification metadata is stored in the code and documentation.
+Firmware-free tests for missing/invalid ROMs, spoofed stock identity, and
+stock-versus-modified revision banners can be run with:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_oric_rom_identity.py'
+```
 
 The check keeps the fast-import smoke test and adds an independent signal-level
 cassette run. The latter types `CLOAD""` and `RUN`, uses the ROM's cassette
@@ -251,6 +281,11 @@ pointer remain unchanged and that the marker on the following line is not
 printed. This catches emulator-side pointer repairs as well as broken output
 from the converter. The emulator log, RAM capture, and final screen for each
 run are saved alongside the generated TAP files for inspection.
+The cassette commands are scheduled in order after boot: mixing a pending
+`--type-keys-when` command with a future `--type-keys` command delays the former
+in this emulator revision. For stock Atmos, the runner also translates quotes
+to the native auto-typer's shifted-2 key, which produces `"` on its UK keyboard.
+These are input-harness adjustments, not ROM or BASIC-pointer patches.
 
 ## BBC profiles
 

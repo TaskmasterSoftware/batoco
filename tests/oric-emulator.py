@@ -2,8 +2,10 @@
 """Load generated Oric TAP files and verify execution without pointer repair."""
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,10 +17,42 @@ SOURCE = WORK / "phosphoric-src"
 UPSTREAM = "https://github.com/benedictemarty/Phosphoric.git"
 UPSTREAM_REVISION = "36d77e4d0aa2a32be1f09e650cc959ba209b1c00"
 PROGRAMS = (
-    ("ORIC1", "oric1", "ORIC1-ROM-TEST", "ORIC-1 EMULATOR PASS", b"\x4c\x59\xea"),
-    ("ATMOS", "atmos", "ATMOS-ROM-TEST", "ATMOS EMULATOR PASS", b"\x4c\xcc\xec"),
+    (
+        "ORIC1_ROM_PATH",
+        "ORIC1",
+        "oric1",
+        "ORIC1-ROM-TEST",
+        "ORIC-1 EMULATOR PASS",
+        b"\x4c\x59\xea",
+        "1.0",
+    ),
+    (
+        "ATMOS_ROM_PATH",
+        "ATMOS",
+        "atmos",
+        "ATMOS-ROM-TEST",
+        "ATMOS EMULATOR PASS",
+        b"\x4c\xcc\xec",
+        "1.1",
+    ),
+)
+MODIFIED_ATMOS_PROGRAM = (
+    "ATMOS_MODIFIED_ROM_PATH",
+    "ATMOS",
+    "atmos",
+    "atmos-modified",
+    "ATMOS MODIFIED ROM TEST",
+    b"\x4c\xcc\xec",
+    "1.22uk",
 )
 MAX_CYCLES = "15000000"
+BOOT_CYCLES = MAX_CYCLES
+# MAME's src/mame/tangerine/oric.cpp identifies these full-image fingerprints.
+# These are metadata only, not firmware or firmware download locations.
+STOCK_ATMOS_SHA1 = {
+    "589ff66fac8e06d65af3369491faa67a71f1322a": "BASIC 1.1 UK (bas11_uk)",
+    "9451a1a09d8f75944dbd6f91193fc360f1de80ac": "BASIC 1.1 (basic11b)",
+}
 CASSETTE_CYCLES = "60000000"
 CASSETTE_DUMP_CYCLE = "40000000"
 CASSETTE_RUN_CYCLE = "45000000"
@@ -36,13 +70,12 @@ def run(command, *, cwd=ROOT, timeout=120, **kwargs):
 
 def require_roms(programs):
     roms = {}
-    for machine, _, _, _, signature in programs:
-        env_name = f"{machine}_ROM_PATH"
+    for env_name, _, _, _, _, signature, _ in programs:
         value = os.environ.get(env_name)
         if not value:
             raise RuntimeError(
                 f"{env_name} is required. Set it to a legally obtained "
-                f"{machine} 16 KB BASIC ROM image; ROMs are not distributed "
+                f"16 KB BASIC ROM image; ROMs are not distributed "
                 "with this test."
             )
         path = Path(value).expanduser().resolve()
@@ -52,12 +85,25 @@ def require_roms(programs):
             raise RuntimeError(f"{env_name} must be exactly 16384 bytes: {path}")
         with path.open("rb") as rom_file:
             if rom_file.read(3) != signature:
-                expected = "BASIC 1.0" if machine == "ORIC1" else "Atmos-compatible BASIC"
+                expected = (
+                    "Oric-1 BASIC 1.0"
+                    if env_name == "ORIC1_ROM_PATH"
+                    else "Atmos-family BASIC"
+                )
                 raise RuntimeError(
                     f"{env_name} is not a recognized {expected} ROM "
                     f"(expected signature {signature.hex(' ')}): {path}"
                 )
-        roms[machine] = path
+        digest = hashlib.sha1(path.read_bytes()).hexdigest()
+        if env_name == "ATMOS_ROM_PATH" and digest not in STOCK_ATMOS_SHA1:
+            raise RuntimeError(
+                f"{env_name} is not an identified stock Atmos BASIC 1.1 ROM "
+                f"(SHA-1 {digest}). Supported identities: "
+                + ", ".join(STOCK_ATMOS_SHA1.values())
+                + ". Modified ROMs must use ATMOS_MODIFIED_ROM_PATH."
+            )
+        print(f"ROM {env_name}: SHA-1 {digest}")
+        roms[env_name] = path
     return roms
 
 
@@ -141,6 +187,58 @@ def convert(machine, name, marker):
     if not tape.is_file() or tape.stat().st_size <= 20:
         raise RuntimeError(f"Converter did not create a valid-sized TAP file for {name}.")
     return tape
+
+
+def verify_rom_revision(emulator, emulator_model, rom, name, expected_revision):
+    """Check the boot banner so a shared entry signature cannot imply a revision."""
+    screen_path = WORK / f"{name}.rom-identity.screen.txt"
+    screen_path.unlink(missing_ok=True)
+    result = run(
+        [
+            emulator,
+            "-n",
+            "--no-config",
+            "-m",
+            emulator_model,
+            "-r",
+            rom,
+            "-c",
+            BOOT_CYCLES,
+            "--screenshot-text",
+            screen_path,
+        ],
+        cwd=WORK,
+        timeout=60,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    (WORK / f"{name}.rom-identity.emulator.log").write_text(
+        result.stdout, encoding="utf-8"
+    )
+    if not screen_path.is_file():
+        raise RuntimeError(
+            f"{emulator_model} did not produce a boot-screen capture for ROM "
+            f"identity verification."
+        )
+    screen = screen_path.read_text(encoding="ascii", errors="replace")
+    normalized_screen = re.sub(r"\s+", " ", screen).casefold()
+    revision = re.escape(expected_revision.casefold())
+    # The stock UK ROM says V1.1uk; basic11b says V1.1. Do not match 1.12,
+    # 1.21 or 1.22uk as 1.1. Full-image identity is checked separately above.
+    if expected_revision == "1.1":
+        revision += "(?:uk)?"
+    revision_pattern = re.compile(rf"(?<![a-z0-9.])v?{revision}(?![a-z0-9.])")
+    if (
+        "oric" not in normalized_screen
+        or "basic" not in normalized_screen
+        or not revision_pattern.search(normalized_screen)
+    ):
+        raise RuntimeError(
+            f"{name} ROM identity mismatch: expected an Oric BASIC "
+            f"{expected_revision} boot banner.\nCaptured screen:\n{screen}"
+        )
+    print(f"PASS: {name} ROM identified as Oric BASIC {expected_revision}")
 
 
 def read_tap_program(tape, expected_name):
@@ -238,6 +336,11 @@ def run_cassette_case(
     for path in (screen_path, memory_path, log_path):
         path.unlink(missing_ok=True)
 
+    # The native auto-typer uses Oric-1's key map: its shifted "2" (@)
+    # produces a quote on the stock Atmos UK keyboard. Modified Atmos ROMs
+    # have their own layouts, so keep their original input separately.
+    stock_atmos = machine == "atmos" and name != MODIFIED_ATMOS_PROGRAM[3]
+    load_keys = 'CLOAD@@\\n' if stock_atmos else 'CLOAD""\\n'
     result = run(
         [
             emulator,
@@ -252,8 +355,8 @@ def run_cassette_case(
             "-n",
             "-c",
             CASSETTE_CYCLES,
-            "--type-keys-when",
-            'BC9A:52:CLOAD""\\n',
+            "--type-keys",
+            f"12000000:{load_keys}",
             "--type-keys",
             f"{CASSETTE_RUN_CYCLE}:RUN\\n",
             "--dump-ram-at",
@@ -320,25 +423,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--model",
-        choices=("oric1", "atmos"),
-        help="run only one model; by default both are required",
+        choices=("oric1", "atmos", "atmos-modified"),
+        help=(
+            "run only one ROM profile; by default Oric-1 and stock Atmos are "
+            "required, plus the modified Atmos ROM when configured"
+        ),
     )
     args = parser.parse_args()
-    programs = tuple(
-        program for program in PROGRAMS
-        if args.model is None or program[1] == args.model
-    )
+    programs = list(PROGRAMS)
+    if args.model is None and os.environ.get("ATMOS_MODIFIED_ROM_PATH"):
+        programs.append(MODIFIED_ATMOS_PROGRAM)
+    if args.model == "atmos-modified":
+        programs = [MODIFIED_ATMOS_PROGRAM]
+    elif args.model is not None:
+        programs = [program for program in programs if program[2] == args.model]
     roms = require_roms(programs)
     emulator = ensure_emulator()
-    for machine, emulator_model, name, marker, _ in programs:
+    for env_name, machine, emulator_model, name, marker, _, banner in programs:
+        verify_rom_revision(
+            emulator,
+            emulator_model,
+            roms[env_name],
+            name,
+            banner,
+        )
         tape = convert(machine, name, marker)
         _, _, valid_program = read_tap_program(tape, name)
         malformed_tape, malformed_program = make_malformed_pointer_control(tape, name)
-        run_fast_import(emulator, emulator_model, roms[machine], tape, name, marker)
+        run_fast_import(emulator, emulator_model, roms[env_name], tape, name, marker)
         run_cassette_case(
             emulator,
             emulator_model,
-            roms[machine],
+            roms[env_name],
             tape,
             name,
             marker,
@@ -348,7 +464,7 @@ def main():
         run_cassette_case(
             emulator,
             emulator_model,
-            roms[machine],
+            roms[env_name],
             malformed_tape,
             name,
             marker,
