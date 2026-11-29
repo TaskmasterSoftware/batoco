@@ -951,6 +951,7 @@ try {
     $bbcExpected = "\x0D\x00\x0A\x0A\xF1\x20\x22HI\x22"
         . "\x0D\x00\x14\x0A\xE5\x20\x8D\x54\x4A\x40\x0D\xFF";
     foreach (array(
+        'BBC Micro Model A' => array('BBCMODELA', 0x00, 0xFFFF0E00),
         'BBC Micro' => array('BBCMICRO', 0x20, 0xFFFF1900),
         'BBC Master' => array('BBCMASTER', 0x30, 0xFFFF1900),
         'Electron' => array('ELECTRON', 0x10, 0xFFFF0E00)
@@ -1000,7 +1001,10 @@ try {
             $block = $inspectBbcBlock($dataChunks[0]['data']);
             $check($block['valid'], $label . ' tape block header and data CRCs are valid');
             $check($block['data'] === $bbcExpected, $label . ' tape block contains the tokenized program');
-            $check($block['filename'] === strtoupper($base), $label . ' uses the output basename as its tape filename');
+            $check(
+                $block['filename'] === substr(strtoupper($base), 0, 10),
+                $label . ' uses the output basename as its tape filename'
+            );
             $check($block['load'] === $address && $block['exec'] === $address, $label . ' tape block uses its model load/exec address');
             $check($block['flag'] === 0x80, $label . ' marks the final tape block');
         }
@@ -1042,10 +1046,64 @@ try {
 
     $masterAlias = $run(array($input, '-m', 'BBC Master', '-o', 'bbc-master-alias.uef'), $work);
     $check($masterAlias['status'] === 0, 'BBC Master display name is accepted as a machine alias');
+    $modelAAlias = $run(array($input, '-m', 'BBC Model A', '-o', 'bbc-model-a-alias.uef'), $work);
+    $check($modelAAlias['status'] === 0, 'BBC Model A display name is accepted as a machine alias');
     $bbcAlias = $run(array($input, '-m', 'BBC', '-o', 'bbc-alias'), $work);
     $check($bbcAlias['status'] === 0, 'BBC shorthand selects the BBC Micro profile');
     $electronAlias = $run(array($input, '-m', 'Acorn Electron', '-o', 'electron-alias.bbc'), $work);
     $check($electronAlias['status'] === 0, 'Acorn Electron display name is accepted as a machine alias');
+
+    $modelABasicInput = $writeFixture('bbc-model-a-basic-i.bas', "10 D%=OPENIN(\"FILE\")\n20 END\n");
+    $modelABasic = $run(array($modelABasicInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-basic-i.bbc'), $work);
+    $modelABasicPath = $work . DIRECTORY_SEPARATOR . 'bbc-model-a-basic-i.bbc';
+    $modelABasicProgram = is_file($modelABasicPath) ? file_get_contents($modelABasicPath) : '';
+    $modelABasicExpected = "\x0D\x00\x0A\x10D%=\xAD(\"FILE\")"
+        . "\x0D\x00\x14\x05\xE0\x0D\xFF";
+    $check($modelABasic['status'] === 0, 'BBC Model A accepts BASIC I OPENIN syntax');
+    $check($modelABasicProgram === $modelABasicExpected, 'BBC BASIC I uses its OPENIN update token');
+    $modelAOpenAbbreviationInput = $writeFixture(
+        'bbc-model-a-open-abbreviation.bas',
+        "10 D%=OPENI.(\"FILE\")\n"
+    );
+    $modelAOpenAbbreviation = $run(
+        array($modelAOpenAbbreviationInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-open-abbreviation.bbc'),
+        $work
+    );
+    $modelAOpenAbbreviationPath = $work . DIRECTORY_SEPARATOR . 'bbc-model-a-open-abbreviation.bbc';
+    $modelAOpenAbbreviationProgram = is_file($modelAOpenAbbreviationPath)
+        ? file_get_contents($modelAOpenAbbreviationPath)
+        : '';
+    $check(
+        $modelAOpenAbbreviation['status'] === 0
+            && $modelAOpenAbbreviationProgram === "\x0D\x00\x0A\x10D%=\xAD(\"FILE\")\x0D\xFF",
+        'BBC BASIC I OPENI abbreviation resolves to OPENIN'
+    );
+    foreach (array(
+        'openup' => "10 D%=OPENUP(\"FILE\")\n",
+        'oscli' => "10 OSCLI \"CAT\"\n",
+        'edit' => "10 EDIT\n"
+    ) as $unsupportedName => $unsupportedSource) {
+        $unsupportedInput = $writeFixture('bbc-model-a-' . $unsupportedName . '.bas', $unsupportedSource);
+        $unsupportedResult = $run(
+            array($unsupportedInput, '-m', 'BBCMODELA', '-o', 'bbc-model-a-' . $unsupportedName . '.bbc'),
+            $work
+        );
+        $check(
+            $unsupportedResult['status'] !== 0
+                && strpos($unsupportedResult['output'], 'BBC BASIC I does not support') !== false,
+            'BBC Model A rejects unsupported ' . strtoupper($unsupportedName)
+        );
+    }
+    $editBasicTwoInput = $writeFixture('bbc-basic-ii-edit.bas', "10 EDIT\n");
+    $editBasicTwo = $run(
+        array($editBasicTwoInput, '-m', 'BBCMICRO', '-o', 'bbc-basic-ii-edit.bbc'),
+        $work
+    );
+    $check(
+        $editBasicTwo['status'] !== 0
+            && strpos($editBasicTwo['output'], 'BBC BASIC II does not support EDIT') !== false,
+        'BBC BASIC II rejects the Master-only EDIT keyword'
+    );
 
     $atomExpected = "\x0D\x00\x0A".'PRINT "HI"'
         . "\x0D\x00\x14".'GOTO 10'."\x0D\xFF";
@@ -1462,6 +1520,19 @@ try {
     $webPlus4Path = $work . DIRECTORY_SEPARATOR . 'web-plus4.prg';
     $webPlus4 = is_file($webPlus4Path) ? file_get_contents($webPlus4Path) : '';
     $check(substr($webPlus4, 0, 2) === "\x01\x10", 'web mode writes the Plus/4 BASIC load address');
+
+    $response = $httpGet('input=sample.bas&m=BBCMODELA&o=web-bbc-model-a.bbc');
+    $check($response['status'] === 200, 'web mode accepts BBC Model A with BASIC I');
+    $check(
+        strpos($response['body'], 'OK: wrote web-bbc-model-a.bbc') !== false
+            && strpos($response['body'], 'OK: wrote web-bbc-model-a.uef') !== false,
+        'web mode reports both BBC Model A output files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-bbc-model-a.bbc')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-bbc-model-a.uef'),
+        'web mode writes both BBC Model A output formats'
+    );
 
     $response = $httpGet('input=sample.bas&m=BBCMASTER&o=web-bbc.bbc');
     $check($response['status'] === 200, 'web mode accepts the BBC Master profile');

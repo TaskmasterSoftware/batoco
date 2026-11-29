@@ -1,15 +1,21 @@
 <?php
 
-// BBC BASIC II/IV tokenized programs and Acorn UEF cassette images.
+// BBC BASIC I/II/IV tokenized programs and Acorn UEF cassette images.
 
 function isBbcMachine($machineType)
 {
-    return in_array(strtoupper($machineType), array("BBCMICRO", "BBCMASTER", "ELECTRON"), true);
+    return in_array(strtoupper($machineType), array("BBCMODELA", "BBCMICRO", "BBCMASTER", "ELECTRON"), true);
 }
 
 function bbcMachineProfile($machineType)
 {
     $profiles = array(
+        "BBCMODELA" => array(
+            "name" => "BBC Micro Model A",
+            "basic" => "I",
+            "machineHint" => 0x00,
+            "loadAddress" => 0x0E00
+        ),
         "BBCMICRO" => array(
             "name" => "BBC Micro (Model B)",
             "basic" => "II",
@@ -70,9 +76,25 @@ function bbcBasicTokens($basicVersion)
         );
     }
     $tokens = $baseTokens;
+    if($basicVersion === "I")
+    {
+        // BASIC I used OPENIN for the update operation that BASIC II calls OPENUP.
+        $tokens["OPENIN"] = 0xAD;
+        unset($tokens["OPENUP"], $tokens["OSCLI"]);
+    }
     if($basicVersion === "IV")
         $tokens["EDIT"] = 0xCE;
     return $tokens;
+}
+
+function bbcUnsupportedKeywordTokens($basicVersion)
+{
+    $unsupported = array();
+    if($basicVersion === "I")
+        $unsupported = array("OPENUP" => 0xAD, "OSCLI" => 0xFF);
+    if($basicVersion !== "IV")
+        $unsupported["EDIT"] = 0xCE;
+    return $unsupported;
 }
 
 function bbcKeywordFlags($keyword)
@@ -112,8 +134,15 @@ function bbcKeywordEntries($basicVersion)
         return $cache[$basicVersion];
 
     $entries = array();
-    foreach(bbcBasicTokens($basicVersion) as $keyword => $token)
-        $entries[] = array("name" => $keyword, "token" => $token, "flags" => bbcKeywordFlags($keyword));
+    $unsupported = bbcUnsupportedKeywordTokens($basicVersion);
+    $tokens = array_merge(bbcBasicTokens($basicVersion), $unsupported);
+    foreach($tokens as $keyword => $token)
+        $entries[] = array(
+            "name" => $keyword,
+            "token" => $token,
+            "flags" => bbcKeywordFlags($keyword),
+            "unsupported" => isset($unsupported[$keyword])
+        );
 
     usort($entries, function($a, $b) {
         if($a["flags"]["commonAbbreviation"] !== $b["flags"]["commonAbbreviation"])
@@ -154,14 +183,23 @@ function bbcKeywordMatch($text, $position, $entries)
         return null;
 
     $prefix = strtoupper(substr($text, $position, $end - $position));
+    $unsupportedMatch = null;
     foreach($entries as $entry)
     {
         if(preg_match('/^[A-Z]+$/', $entry["name"])
             && strlen($entry["name"]) > strlen($prefix)
             && strpos($entry["name"], $prefix) === 0)
+        {
+            if($entry["unsupported"])
+            {
+                if($unsupportedMatch === null)
+                    $unsupportedMatch = array($entry, $end - $position + 1);
+                continue;
+            }
             return array($entry, $end - $position + 1);
+        }
     }
-    return null;
+    return $unsupportedMatch;
 }
 
 function bbcAppendSourceByte(&$output, $character, $lineNumber)
@@ -248,6 +286,8 @@ function bbcTokenizeLine($text, $basicVersion, $lineNumber)
             if($match !== null)
             {
                 list($entry, $consumed) = $match;
+                if($entry["unsupported"])
+                    Error("BBC BASIC ".$basicVersion." does not support ".$entry["name"].".");
                 $token = $entry["token"];
                 if($entry["flags"]["pseudoVariable"] && $state === "start")
                     $token += 0x40;

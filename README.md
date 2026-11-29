@@ -2,7 +2,7 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, BBC BASIC II/IV, Acorn Atom BASIC, Amstrad CPC
+Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Amstrad CPC
 Locomotive BASIC, MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and
 Oric Extended BASIC 1.0/1.1.
 
@@ -19,13 +19,14 @@ php batoco.php input.bas [options]
 The input file comes first. Use `-m` to select a machine:
 
 `SPECTRUM`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
-`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMICRO`,
+`NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
 `ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, or `ATMOS`.
 `MSX` selects MSX1. `VIC-20`,
-`PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
+`PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
+`Acorn Electron`,
 `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC model numbers `464`, `664`,
 and `6128` are also accepted.
 
@@ -218,17 +219,20 @@ logs stay in the ignored `generated-artifacts/` directory.
 
 | Machine option | BASIC ROM | UEF target | Default tape load/exec address |
 | --- | --- | --- | --- |
+| `BBCMODELA` | BASIC I | BBC Model A | `$0E00` |
 | `BBCMICRO` | BASIC II (Model B profile) | BBC Model B | `$1900` |
 | `BBCMASTER` | BASIC IV | BBC Master | `$1900` |
 | `ELECTRON` | BASIC II | Electron | `$0E00` |
 
 The `.bbc` output is the raw Acorn/Wilson tokenized program stream, not a DFS
 disk image. The UEF contains a standard Acorn cassette file with 256-byte data
-blocks, CRCs, and a target-machine hint. BBC BASIC II does not include the
-Master-only `EDIT` token; early BASIC I and non-default ROM variants are not
-targeted. Source lines must have increasing line numbers from 0 to 32767 and
-must fit the BBC BASIC 255-byte tokenized-line limit. Source text is 7-bit
-ASCII; use full BBC keywords or their dot abbreviations.
+blocks, CRCs, and a target-machine hint. The Model A profile uses BASIC I,
+including its original `OPENIN` update token, and rejects BASIC II-only
+`OPENUP` and `OSCLI`. The Master-only `EDIT` token is also rejected on earlier
+profiles. Other non-default ROM variants are not targeted. Source lines must
+have increasing line numbers from 0 to 32767 and must fit the BBC BASIC
+255-byte tokenized-line limit. Source text is 7-bit ASCII; use full BBC
+keywords or their dot abbreviations.
 See [detailed BBC output and format notes](documentation/BBC-support.md).
 
 ## MSX profiles

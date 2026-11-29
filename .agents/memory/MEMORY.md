@@ -1,4 +1,4 @@
-- [Retro-platform roadmap](retro-platform-roadmap.md) — add other Commodore computers before popular 1980s micros, including the BBC range.
+- [Retro-platform roadmap](retro-platform-roadmap.md) — include BBC Model A before Apple, then follow the selected Acorn and later micro order.
 - [CPC emulator verification](cpc-emulator-verification.md) — distinguish original-ROM disk checks from stock 464 cassette hardware and explain raw import headers.
 - [Cassette sample rounding](cassette-sample-rounding.md) — use integer cumulative tick positions for CPC audio; floating-point totals move exact half-sample edges.
 - [C64 emulator setup](c64-emulator-setup.md) — use Replit's VICE package for C64/1541 checks without adding ROM files to the repository.
