@@ -48,7 +48,7 @@ isValidation = true
 
 [nix]
 channel = "stable-25_05"
-packages = ["vice", "allegro5", "autoconf", "automake", "libtool", "pkg-config", "zlib", "xorg.xorgserver"]
+packages = ["vice", "allegro5", "autoconf", "automake", "libtool", "pkg-config", "zlib", "xorg.xorgserver", "mame"]
 
 [[workflows.workflow]]
 name = "c64-emulator"
