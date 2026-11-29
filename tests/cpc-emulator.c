@@ -357,12 +357,15 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--check-wav-container")) return check_wav_container(argv[2]);
     if ((argc != 5 && argc != 6 && argc != 7) || (strcmp(argv[1], "464")
             && strcmp(argv[1], "664") && strcmp(argv[1], "6128"))) {
-        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME|--tape-filename CASSETTE-NAME]\n");
+        fprintf(stderr, "Usage: cpc-emulator 464|664|6128 ROM-DIRECTORY IMAGE EXPECTED-OUTPUT [tape|damaged-tape|wav|--filename AMSDOS-FILENAME|--tape-filename CASSETTE-NAME|--first-match-tape-filename CASSETTE-NAME]\n");
         return 2;
     }
     bool wav = argc == 6 && !strcmp(argv[5], "wav");
     damaged_tape = argc == 6 && !strcmp(argv[5], "damaged-tape");
-    bool named_tape = argc == 7 && !strcmp(argv[5], "--tape-filename");
+    bool first_match_tape = argc == 7
+        && !strcmp(argv[5], "--first-match-tape-filename");
+    bool named_tape = argc == 7
+        && (!strcmp(argv[5], "--tape-filename") || first_match_tape);
     bool cassette = wav || damaged_tape || named_tape
         || (argc == 6 && !strcmp(argv[5], "tape"));
     bool named_disk = argc == 7 && !strcmp(argv[5], "--filename");
@@ -468,7 +471,8 @@ int main(int argc, char **argv) {
     bool passed = stopped && strstr(transcript, banner);
     if (cassette) {
         if (named_tape) {
-            fprintf(stderr, "Cassette selection: RUN\"%s\"; |TAPE=%d\n",
+            fprintf(stderr, "Cassette selection: %sRUN\"%s\"; |TAPE=%d\n",
+                    first_match_tape ? "first-match " : "",
                     tape_filename, disk_firmware);
         }
         fprintf(stderr, "Cassette ROM calls: CAS IN OPEN=%d CAS IN DIRECT=%d; ",

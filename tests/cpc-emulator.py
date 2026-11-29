@@ -487,6 +487,57 @@ def run_cassette_filename_cases():
                 print(f"PASS: CPC {model} cassette name {name} {selection}: "
                       f"{selected_expected}, Ready", flush=True)
 
+    run_duplicate_cassette_name_case()
+
+
+def run_duplicate_cassette_name_case():
+    """An explicit RUN of a duplicated name must execute its first tape match."""
+    cassette_name = "DUPLICATE"
+    first_marker = "FIRST DUPLICATE"
+    later_marker = "LATER DUPLICATE"
+    for model in (464, 664, 6128):
+        directory = WORK / f"{model}-cassette-name-duplicate"
+        exports = []
+        for role in ("first", "later"):
+            output_dir = directory / role
+            output_dir.mkdir(parents=True, exist_ok=True)
+            source = output_dir / "program.bas"
+            source.write_text('10 MODE 1\n'
+                              f'20 a$="{role.upper()}"\n'
+                              '30 a$=a$+" DUPLICATE"\n'
+                              '40 PRINT a$\n50 END\n')
+            output = output_dir / f"{cassette_name}.cdt"
+            result = subprocess.run(
+                ["php", str(ROOT / "batoco.php"), str(source), "-m", f"CPC{model}",
+                 "-cdt", "-o", str(output)],
+                capture_output=True, text=True, timeout=20)
+            if result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
+            image = output.read_bytes()
+            if (image[:13] != b"ZXTape!\x1a\x01\x14\x20\xd0\x07"
+                    or image[13] != 0x11 or image[32] != 0x2C
+                    or image[33:49] != cassette_name.encode().ljust(16, b"\0")):
+                raise RuntimeError(f"Unexpected duplicate-name cassette export: {output}")
+            exports.append(image)
+
+        # Keep both actual -cdt exports on one pulse-only deck. The emulator
+        # receives no CDT headers or decoded cassette names.
+        combined = exports[0] + exports[1][10:]
+        deck = directory / "combined.pulses"
+        deck.write_bytes(cassette_pulses(combined))
+        result = subprocess.run(
+            [str(WORK / "cpc-emulator"), str(model), str(WORK / "roms"),
+             str(deck), first_marker, "--first-match-tape-filename", cassette_name],
+            capture_output=True, text=True, timeout=60)
+        (directory / "first-match.txt").write_text(result.stdout + result.stderr)
+        check_cassette_selection(result, first_marker, later_marker)
+        if (f'Cassette selection: first-match RUN"{cassette_name}"; '
+                f'|TAPE={int(model != 464)}') not in result.stderr:
+            raise RuntimeError(
+                f"CPC {model} duplicate-name case did not confirm explicit first-match RUN")
+        print(f"PASS: CPC {model} duplicate cassette name {cassette_name}: "
+              f"{first_marker}, not {later_marker}; Ready", flush=True)
+
 
 def damaged_tape_variants(image):
     """Mutate transport CRC bytes only, or stop the deck mid-record.
