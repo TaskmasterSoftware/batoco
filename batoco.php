@@ -173,7 +173,7 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
     echo "        -n      set Spectrum/BBC tape filename (up to 10 characters); MSX uses 6.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
@@ -430,6 +430,7 @@ function webFinish($parseOptions)
 require_once __DIR__.DIRECTORY_SEPARATOR."bbc-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."msx-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."atari-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -478,6 +479,24 @@ function normalizeMachineType($machineType)
         "MSX" => "MSX1",
         "MSX1" => "MSX1",
         "MSX2" => "MSX2",
+        "ATARIBASICA" => "ATARIBASICA",
+        "ATARIBASICREVA" => "ATARIBASICA",
+        "ATARIBASICB" => "ATARIBASICB",
+        "ATARIBASICREVB" => "ATARIBASICB",
+        "ATARIBASICC" => "ATARIBASICC",
+        "ATARIBASICREVC" => "ATARIBASICC",
+        "ATARI400" => "ATARI400",
+        "ATARI800" => "ATARI800",
+        "ATARI400800" => "ATARI400",
+        "ATARI600XL" => "ATARI600XL",
+        "ATARI800XL" => "ATARI800XL",
+        "ATARI800XLB" => "ATARI800XLB",
+        "ATARI800XLREVB" => "ATARI800XLB",
+        "ATARI800XLC" => "ATARI800XLC",
+        "ATARI800XLREVC" => "ATARI800XLC",
+        "ATARI65XE" => "ATARI65XE",
+        "ATARI130XE" => "ATARI130XE",
+        "ATARI800XE" => "ATARI800XE",
         "464" => "CPC464",
         "CPC464" => "CPC464",
         "664" => "CPC664",
@@ -4486,6 +4505,13 @@ if(count($parseOptions->varAliases) > 0)
 {
     foreach ($basicLines as $aliasKey => $aliasLine)
         $basicLines[$aliasKey] = applyVarAliases($aliasLine, $parseOptions->varAliases);
+}
+if(isAtariMachine($parseOptions->machineType))
+{
+    writeAtariOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
 }
 if(isMsxMachine($parseOptions->machineType))
 {
