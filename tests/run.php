@@ -1733,12 +1733,16 @@ try {
         .$apple2StringLine(30, "\xD3\x40\x71\x28\xC8\xC9\xA0\xD4\xC8\xC5\xD2\xC5\x29")
         .$apple2StringLine(40, "\xD4\x40\x71\xD3\x40\x2D\xB0\x00\x00\x3E\xB2\x02\x00\x72"
             ."\x12\x28\xA1\x29")
-        .$apple2StringLine(50, "\x63\xD4\x40")
-        .$apple2StringLine(55, "\x62\x22\xB1\x01\x00\x72")
-        .$apple2StringLine(60, "\x62\xC1\x2A\xB1\x01\x00\x72")
-        .$apple2StringLine(70, "\x62\x3B\xD4\x40\x72")
-        .$apple2StringLine(80, "\x62\x3C\xD3\x40\x2D\xB0\x00\x00\x3E\xB1\x01\x00\x72\x72")
-        .$apple2StringLine(90, "\x51");
+        .$apple2StringLine(50, "\xD3\x40\x2D\xB2\x02\x00\x3E\xB3\x03\x00\x72\x71"
+            ."\x28\xD8\xD9\xDA\x29")
+        .$apple2StringLine(60, "\xD3\x40\x2D\xB6\x06\x00\x3E\xB2\x02\x00\x72\x71"
+            ."\x28\xCF\xCB\x29")
+        .$apple2StringLine(70, "\x63\xD4\x40")
+        .$apple2StringLine(75, "\x62\x22\xB1\x01\x00\x72")
+        .$apple2StringLine(80, "\x62\xC1\x2A\xB1\x01\x00\x72")
+        .$apple2StringLine(90, "\x62\x3B\xD4\x40\x72")
+        .$apple2StringLine(100, "\x62\x3C\xD3\x40\x2D\xB0\x00\x00\x3E\xB1\x01\x00\x72\x72")
+        .$apple2StringLine(110, "\x51");
     $apple2StringBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-strings-out.bas';
     $apple2StringBas = is_file($apple2StringBasPath)
         ? file_get_contents($apple2StringBasPath)
@@ -1746,7 +1750,7 @@ try {
     $check(
         $apple2StringResult['status'] === 0
             && $apple2StringBas === pack('v', strlen($apple2StringProgram)).$apple2StringProgram,
-        'Apple II DIM, arrays, strings, substrings, LEN, and ASC match exact token bytes'
+        'Apple II DIM, arrays, substring reads and writes, LEN, and ASC match exact token bytes'
     );
 
     require_once $root . DIRECTORY_SEPARATOR . 'apple2-dos33.php';
@@ -1791,6 +1795,14 @@ try {
         array($apple2UnsupportedStringInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-string-out.bas'),
         $work
     );
+    $apple2UnsupportedSubstringInput = $writeFixture(
+        'apple2-unsupported-substring.bas',
+        "10 DIM A$(8)\n20 A$(1)=\"X\"\n"
+    );
+    $apple2UnsupportedSubstring = $run(
+        array($apple2UnsupportedSubstringInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-substring-out.bas'),
+        $work
+    );
     $check(
         $apple2UnsupportedDim['status'] === 2
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-dim-out.bas')
@@ -1799,7 +1811,12 @@ try {
             && $apple2UnsupportedString['status'] === 2
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.bas')
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.wav')
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.dsk'),
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-string-out.dsk')
+            && $apple2UnsupportedSubstring['status'] === 2
+            && strpos($apple2UnsupportedSubstring['output'], 'string substrings need a start and length') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.dsk'),
         'Apple II rejects unsupported array and string syntax before creating outputs'
     );
 

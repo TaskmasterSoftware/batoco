@@ -542,13 +542,21 @@ function apple2IntegerBasicStatementBytes($source, $lineNumber)
             $leftPosition++;
         if($leftPosition < strlen($left) && $left[$leftPosition] === "(")
         {
-            if($isString)
-                Error("Apple II Integer BASIC line ".$lineNumber." does not support substring assignment.");
             $leftPosition = 0;
             $index = apple2IntegerBasicReadGroup($left, $leftPosition, $lineNumber);
-            if(strpos($index, ",") !== false)
-                Error("Apple II Integer BASIC line ".$lineNumber." supports only one-dimensional numeric arrays.");
-            $subscript = true;
+            if($isString)
+            {
+                $substringArguments = apple2IntegerBasicSplitCommaArguments($index, $lineNumber);
+                if(count($substringArguments) !== 2)
+                    Error("Apple II Integer BASIC line ".$lineNumber." string substrings need a start and length.");
+                $subscript = true;
+            }
+            else
+            {
+                if(strpos($index, ",") !== false)
+                    Error("Apple II Integer BASIC line ".$lineNumber." supports only one-dimensional numeric arrays.");
+                $subscript = true;
+            }
             $left = substr($left, $leftPosition);
         }
         if(preg_match('/^\s*=\s*(.+)$/s', $left, $assignment))
@@ -556,6 +564,12 @@ function apple2IntegerBasicStatementBytes($source, $lineNumber)
             if($isString)
             {
                 $target = apple2IntegerBasicStringVariableBytes($name."$", $lineNumber);
+                if($subscript)
+                    $target .= "\x2D"
+                        .apple2IntegerBasicExpressionBytes($substringArguments[0], $lineNumber)
+                        ."\x3E"
+                        .apple2IntegerBasicExpressionBytes($substringArguments[1], $lineNumber)
+                        ."\x72";
                 $value = apple2IntegerBasicStringExpressionBytes($assignment[1], $lineNumber);
             }
             else

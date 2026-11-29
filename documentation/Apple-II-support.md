@@ -32,7 +32,8 @@ to 32767. Source lines are limited to 128 characters. It supports:
   have indices from zero through the declared bound; a string bound is its
   maximum character length. Declare each array or string before using it.
 - String-variable assignments from literals, other string variables, substring
-  reads, or concatenations using `+`
+  reads, or concatenations using `+`; substring destinations also accept
+  `name$(start,length)=value`
 - String `PRINT`, plus numeric `LEN(string)` and `ASC(string)` expressions.
   String substrings use Integer BASIC's zero-based `name$(start,length)` form.
 - Numeric `PRINT` statements
@@ -44,8 +45,9 @@ to 32767. Source lines are limited to 128 characters. It supports:
 Unsupported commands and expression forms fail before output files are
 written. This is an initial documented subset, not a complete Integer BASIC
 interpreter or Applesoft tokenizer. It does not support multidimensional or
-string arrays, substring assignment, `INPUT`, arbitrary multi-item `PRINT`
-lists, or Applesoft-only functions such as `LEFT$`, `RIGHT$`, and `MID$`.
+string arrays, substring destinations without both a start and length, `INPUT`,
+arbitrary multi-item `PRINT` lists, or Applesoft-only functions such as `LEFT$`,
+`RIGHT$`, and `MID$`.
 
 Apple II Integer BASIC uses signed 16-bit integers. The converter limits the
 tokenized program to the default `$0800–$95FF` BASIC workspace of a 48 KB
