@@ -1305,6 +1305,29 @@ try {
         $check(strpos($result['output'], 'Using ' . $profileName . ' Extended BASIC ' . $basicVersion) !== false,
             $label . ' selects the documented Extended BASIC profile');
     }
+    $oricChainInput = $writeFixture(
+        'oric-pointer-chain.bas',
+        "10 A=1\n20 PRINT \"CHAIN\"\n30 END\n"
+    );
+    $oricChainResult = $run(
+        array($oricChainInput, '-m', 'ORIC1', '-n', 'ORIC-CHAIN', '-o', 'oric-pointer-chain.tap'),
+        $work
+    );
+    $oricChainTap = is_file($work . DIRECTORY_SEPARATOR . 'oric-pointer-chain.tap')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'oric-pointer-chain.tap')
+        : '';
+    $oricChainFirstNext = 0x0501 + 8;
+    $oricChainSecondNext = $oricChainFirstNext + 14;
+    $oricChainTerminator = $oricChainSecondNext + 6;
+    $oricChainExpectedProgram = pack('v2', $oricChainFirstNext, 10) . 'A' . chr(212) . "1\0"
+        . pack('v2', $oricChainSecondNext, 20) . chr(186) . ' "CHAIN"' . "\0"
+        . pack('v2', $oricChainTerminator, 30) . chr(128) . "\0" . "\0\0";
+    $oricChainDataStart = 14 + strlen('ORIC-CHAIN');
+    $check(
+        $oricChainResult['status'] === 0
+            && substr($oricChainTap, $oricChainDataStart) === $oricChainExpectedProgram,
+        'Oric writes a three-line BASIC chain with exact absolute next-line pointers'
+    );
     $oricMaxName = 'ORIC-NAME-1234567';
     $oricMaxNameResult = $run(
         array($oricInput, '-m', 'ATMOS', '-n', $oricMaxName, '-o', 'oric-max-name.tap'),

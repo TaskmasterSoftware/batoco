@@ -216,9 +216,9 @@ setup. ROMs are not copied into the repository. Generated disks and emulator
 logs stay in the ignored `generated-artifacts/` directory.
 
 The Oric integration check builds a pinned, headless version of the
-[Phosphoric emulator](https://github.com/benedictemarty/Phosphoric), loads a
-generated TAP with its fast loader on each machine profile, and checks the text
-screen after BASIC runs it:
+[Phosphoric emulator](https://github.com/benedictemarty/Phosphoric), creates TAP
+files with `batoco.php` for both machine profiles, and checks the text screen
+after BASIC runs them:
 
 ```sh
 ORIC1_ROM_PATH=/path/to/basic10.rom \
@@ -242,12 +242,15 @@ family, not an exact revision. On the supplied images, the test displayed
 Both returned to `Ready` without BASIC errors. Stock Atmos BASIC 1.1 has not
 been verified with these supplied images.
 
-This is an emulator fast-import/execution check, not a cassette-signal test:
-Phosphoric injects the TAP data and repairs BASIC line links before typing
-`RUN`. It therefore does not prove that tape pulses, ROM cassette routines, or
-the generated next-line pointers work unmodified on hardware. Byte-level
-pointer checks remain in `php tests/run.php`. The emulator log and final screen
-for each model are saved alongside the generated TAP files for inspection.
+The check keeps the fast-import smoke test and adds an independent signal-level
+cassette run. The latter types `CLOAD""` and `RUN`, uses the ROM's cassette
+decoder rather than direct TAP injection, and compares the loaded BASIC bytes
+against the TAP contents before running. It also loads a negative-control tape
+whose first line pointer was deliberately zeroed; the test requires that the
+pointer remain unchanged and that the marker on the following line is not
+printed. This catches emulator-side pointer repairs as well as broken output
+from the converter. The emulator log, RAM capture, and final screen for each
+run are saved alongside the generated TAP files for inspection.
 
 ## BBC profiles
 

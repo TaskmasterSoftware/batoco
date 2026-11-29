@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load generated Oric TAP files in Phosphoric and check BASIC screen output."""
+"""Load generated Oric TAP files and verify execution without pointer repair."""
 
 import argparse
 import os
@@ -19,6 +19,9 @@ PROGRAMS = (
     ("ATMOS", "atmos", "ATMOS-ROM-TEST", "ATMOS EMULATOR PASS", b"\x4c\xcc\xec"),
 )
 MAX_CYCLES = "15000000"
+CASSETTE_CYCLES = "60000000"
+CASSETTE_DUMP_CYCLE = "40000000"
+CASSETTE_RUN_CYCLE = "45000000"
 
 
 def run(command, *, cwd=ROOT, timeout=120, **kwargs):
@@ -115,7 +118,7 @@ def convert(machine, name, marker):
     tape = WORK / f"{name}.tap"
     tape.unlink(missing_ok=True)
     source.write_text(
-        f'10 PRINT "{marker}"\n20 END\n',
+        f'10 A=1\n20 PRINT "{marker}"\n30 END\n',
         encoding="ascii",
     )
     run(
@@ -140,7 +143,48 @@ def convert(machine, name, marker):
     return tape
 
 
-def run_program(emulator, machine, rom, tape, name, marker):
+def read_tap_program(tape, expected_name):
+    image = tape.read_bytes()
+    if image[:4] != b"\x16\x16\x16\x24" or len(image) < 14:
+        raise RuntimeError(f"{tape.name} has an invalid Oric TAP leader or header.")
+    header = image[4:13]
+    name_end = image.find(b"\0", 13)
+    if name_end < 0:
+        raise RuntimeError(f"{tape.name} has no terminated filename.")
+    name = image[13:name_end].decode("ascii")
+    start = (header[6] << 8) | header[7]
+    end = (header[4] << 8) | header[5]
+    if name != expected_name or header[2] != 0 or start != 0x0501 or end < start:
+        raise RuntimeError(
+            f"{tape.name} has an unexpected BASIC header: "
+            f"name={name!r}, type={header[2]:02X}, range=${start:04X}-${end:04X}"
+        )
+    data_start = name_end + 1
+    program = image[data_start:data_start + end - start + 1]
+    if len(program) != end - start + 1 or len(program) < 8:
+        raise RuntimeError(f"{tape.name} does not contain its full BASIC program.")
+    return image, data_start, program
+
+
+def make_malformed_pointer_control(tape, name):
+    image, data_start, program = read_tap_program(tape, tape.stem)
+    original_pointer = int.from_bytes(program[:2], "little")
+    if original_pointer <= 0x0501 or original_pointer >= 0xC000:
+        raise RuntimeError(
+            f"{tape.name} has an invalid first line pointer to begin with: "
+            f"${original_pointer:04X}"
+        )
+    broken = bytearray(image)
+    broken[data_start:data_start + 2] = b"\0\0"
+    control = WORK / f"{name}-malformed-pointer.tap"
+    control.write_bytes(broken)
+    _, _, control_program = read_tap_program(control, tape.stem)
+    if control_program[:2] != b"\0\0" or control_program[2:] != program[2:]:
+        raise RuntimeError("Malformed-pointer control changed more than its first pointer.")
+    return control, bytes(control_program)
+
+
+def run_fast_import(emulator, machine, rom, tape, name, marker):
     screen_path = WORK / f"{name}.screen.txt"
     screen_path.unlink(missing_ok=True)
     result = run(
@@ -184,6 +228,94 @@ def run_program(emulator, machine, rom, tape, name, marker):
     print(f"PASS: {machine} loaded {tape.name} and displayed {marker}")
 
 
+def run_cassette_case(
+    emulator, machine, rom, tape, name, marker, expected_program, *, expect_marker
+):
+    case = "cassette" if expect_marker else "malformed"
+    screen_path = WORK / f"{name}.{case}.screen.txt"
+    memory_path = WORK / f"{name}.{case}.ram.bin"
+    log_path = WORK / f"{name}.{case}.emulator.log"
+    for path in (screen_path, memory_path, log_path):
+        path.unlink(missing_ok=True)
+
+    result = run(
+        [
+            emulator,
+            "--no-config",
+            "-m",
+            machine,
+            "-r",
+            rom,
+            "-t",
+            tape,
+            "--tape-signal",
+            "-n",
+            "-c",
+            CASSETTE_CYCLES,
+            "--type-keys-when",
+            'BC9A:52:CLOAD""\\n',
+            "--type-keys",
+            f"{CASSETTE_RUN_CYCLE}:RUN\\n",
+            "--dump-ram-at",
+            f"{CASSETTE_DUMP_CYCLE}:{memory_path}",
+            "--screenshot-text",
+            screen_path,
+        ],
+        cwd=WORK,
+        timeout=180,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    log_path.write_text(result.stdout, encoding="utf-8")
+    if "Signal-level cassette enabled" not in result.stdout:
+        raise RuntimeError(f"{machine} did not enable signal-level cassette loading.")
+    if "BASIC rechain:" in result.stdout:
+        raise RuntimeError(
+            f"{machine} emulator repaired BASIC line pointers during cassette loading."
+        )
+    if not memory_path.is_file() or memory_path.stat().st_size != 65536:
+        raise RuntimeError(f"{machine} did not produce the expected 64 KB RAM capture.")
+    memory = memory_path.read_bytes()
+    loaded = memory[0x0501:0x0501 + len(expected_program)]
+    if loaded != expected_program:
+        mismatch = next(
+            (index for index, (actual, expected) in enumerate(zip(loaded, expected_program))
+             if actual != expected),
+            min(len(loaded), len(expected_program)),
+        )
+        raise RuntimeError(
+            f"{machine} cassette-loaded bytes differ from the TAP at "
+            f"${0x0501 + mismatch:04X}."
+        )
+    if not screen_path.is_file():
+        raise RuntimeError(f"{machine} emulator did not produce a text-screen capture.")
+    screen = screen_path.read_text(encoding="ascii", errors="replace")
+    visible_lines = [line.strip().upper() for line in screen.splitlines() if line.strip()]
+    marker_visible = marker in screen.upper()
+    if marker_visible != expect_marker:
+        raise RuntimeError(
+            f"{machine} {'did not display' if expect_marker else 'unexpectedly displayed'} "
+            f"{marker!r}.\n"
+            f"Captured screen:\n{screen}"
+        )
+    if visible_lines[-1:] != ["READY"] or "ERROR" in screen.upper():
+        raise RuntimeError(
+            f"{machine} {case} run did not stop cleanly at Ready.\n"
+            f"Captured screen:\n{screen}"
+        )
+    if expect_marker:
+        print(
+            f"PASS: {machine} ROM CLOAD read {tape.name} without pointer repair, "
+            f"loaded the exact BASIC bytes, and displayed {marker}"
+        )
+    else:
+        print(
+            f"PASS: {machine} malformed-pointer control stayed unchanged and did not "
+            f"display {marker}"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -200,7 +332,29 @@ def main():
     emulator = ensure_emulator()
     for machine, emulator_model, name, marker, _ in programs:
         tape = convert(machine, name, marker)
-        run_program(emulator, emulator_model, roms[machine], tape, name, marker)
+        _, _, valid_program = read_tap_program(tape, name)
+        malformed_tape, malformed_program = make_malformed_pointer_control(tape, name)
+        run_fast_import(emulator, emulator_model, roms[machine], tape, name, marker)
+        run_cassette_case(
+            emulator,
+            emulator_model,
+            roms[machine],
+            tape,
+            name,
+            marker,
+            valid_program,
+            expect_marker=True,
+        )
+        run_cassette_case(
+            emulator,
+            emulator_model,
+            roms[machine],
+            malformed_tape,
+            name,
+            marker,
+            malformed_program,
+            expect_marker=False,
+        )
     print("All selected Oric emulator checks passed.")
 
 
