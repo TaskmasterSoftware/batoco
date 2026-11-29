@@ -2,8 +2,9 @@
 
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
-Commodore BASIC dialects, BBC BASIC II/IV, Amstrad CPC Locomotive BASIC, MSX
-BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and Oric Extended BASIC 1.0/1.1.
+Commodore BASIC dialects, BBC BASIC II/IV, Acorn Atom BASIC, Amstrad CPC
+Locomotive BASIC, MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and
+Oric Extended BASIC 1.0/1.1.
 
 ## Requirements
 
@@ -22,11 +23,11 @@ The input file comes first. Use `-m` to select a machine:
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
-`ATARI800XE`, `ATARIXEGS`, `ORIC1`, or `ATMOS`.
+`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, or `ATMOS`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Micro`, `BBC Master`, `Master 128`, `Acorn Electron`,
-`Oric-1`, `Oric`, and the CPC model numbers `464`, `664`, and `6128` are also
-accepted.
+`Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC model numbers `464`, `664`,
+and `6128` are also accepted.
 
 Examples:
 
@@ -49,6 +50,9 @@ php batoco.php input.bas -m C64 -d -o demo.prg
 
 # Create a tokenized BBC BASIC file and UEF tape image
 php batoco.php input.bas -m BBCMICRO -o demo.bbc
+
+# Create an Acorn Atom BASIC memory file and UEF cassette image
+php batoco.php input.bas -m ACORNATOM -n DEMO -o demo.bin
 
 # Create a tokenized CPC BASIC file with an AMSDOS header
 php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
@@ -81,6 +85,13 @@ php batoco.php input.bas -m CPC464 -w -o demo.wav
 BBC output always creates both `demo.bbc` (tokenized BASIC) and `demo.uef`
 (Acorn cassette tape image). Use `-n` to set the filename stored inside the
 UEF image; otherwise the output name is used.
+
+Acorn Atom output creates both a plain-memory `.bin` program and an Atom-format
+`.uef` cassette image. The program data starts at `$2900`; the UEF stores the
+selected cassette name (up to 13 printable ASCII characters) and uses the
+Atom's 300-baud cassette encoding. Atom BASIC lines are stored as source text,
+not keyword-token bytes. See
+[Acorn Atom output and format notes](documentation/Acorn-Atom-support.md).
 
 CPC output creates one tokenized `.bas` file with an AMSDOS header. Use `-r`
 for the headerless tokenized program data, or `-dsk` for a ready-to-mount
@@ -250,8 +261,8 @@ not audio. Use `LOAD "C:"` to load it or `RUN "C:"` to load and run it. The
 optional `-n` value is stored as the cassette description. See
 [detailed Atari output and format notes](documentation/Atari-support.md).
 
-Remaining 1980s microcomputer targets follow this order: Atari 8-bit, Acorn,
-Apple, then Oric-1 and Atmos.
+The next planned 1980s microcomputer family after Acorn Atom is Apple 8-bit.
+Oric-1 and Atmos support is already available.
 
 ## Amstrad CPC profiles
 

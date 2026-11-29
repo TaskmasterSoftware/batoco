@@ -275,6 +275,33 @@ $inspectBbcBlock = function ($block) use ($crc16) {
     );
 };
 
+$inspectAtomBlock = function ($headerChunk, $programChunk, $checksumChunk) {
+    if(substr($headerChunk, 0, 3) !== "\x08N\xFF"
+        || substr($programChunk, 0, 3) !== "\x08N\xFF"
+        || substr($checksumChunk, 0, 3) !== "\x08N\xFF") {
+        return array('valid' => false);
+    }
+
+    $header = substr($headerChunk, 3);
+    $program = substr($programChunk, 3);
+    $checksumData = substr($checksumChunk, 3);
+    $nameEnd = strpos($header, "\x0D", 4);
+    if($nameEnd === false || strlen($header) < $nameEnd + 9 || strlen($checksumData) !== 1)
+        return array('valid' => false);
+
+    $fields = unpack('Cflags/nblock/ClengthM1/nexec/nload', substr($header, $nameEnd + 1, 8));
+    return array(
+        'valid' => ord($checksumData[0]) === (array_sum(unpack('C*', $header.$program)) & 0xFF),
+        'name' => substr($header, 4, $nameEnd - 4),
+        'flags' => $fields['flags'],
+        'block' => $fields['block'],
+        'length' => $fields['lengthM1'] + 1,
+        'exec' => $fields['exec'],
+        'load' => $fields['load'],
+        'data' => $program
+    );
+};
+
 try {
     $check($crc16('123456789') === 0x31C3, 'BBC cassette CRC matches the XMODEM check value');
     $input = $writeFixture('sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
@@ -1020,6 +1047,108 @@ try {
     $electronAlias = $run(array($input, '-m', 'Acorn Electron', '-o', 'electron-alias.bbc'), $work);
     $check($electronAlias['status'] === 0, 'Acorn Electron display name is accepted as a machine alias');
 
+    $atomExpected = "\x0D\x00\x0A".'PRINT "HI"'
+        . "\x0D\x00\x14".'GOTO 10'."\x0D\xFF";
+    $atomResult = $run(array($input, '-m', 'ACORNATOM', '-n', 'ATOM-DEMO', '-o', 'atom-sample.bin'), $work);
+    $check($atomResult['status'] === 0, 'Acorn Atom BASIC creates a memory file and UEF cassette');
+    $atomProgramPath = $work . DIRECTORY_SEPARATOR . 'atom-sample.bin';
+    $atomProgram = is_file($atomProgramPath) ? file_get_contents($atomProgramPath) : '';
+    $check($atomProgram === $atomExpected, 'Atom memory output stores text lines with big-endian line numbers');
+    $atomUef = $readUef('atom-sample.uef');
+    $atomChunkIds = array_map(function ($chunk) {
+        return $chunk['id'];
+    }, $atomUef['chunks']);
+    $check($atomUef['header'] === "UEF File!\0\x0A\x00", 'Atom UEF has the standard Acorn UEF header');
+    $check(
+        $atomChunkIds === array(0x0000, 0x0005, 0x0117, 0x0115, 0x0113, 0x0110, 0x0104, 0x0110, 0x0104, 0x0104, 0x0116),
+        'Atom UEF includes target, baud, timing, header, data, checksum, and gap chunks'
+    );
+    $atomTargetChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0005;
+    }));
+    $atomBaudChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0117;
+    }));
+    $atomTimingChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0113;
+    }));
+    $atomDataChunks = array_values(array_filter($atomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $check(
+        count($atomTargetChunks) === 1 && $atomTargetChunks[0]['data'] === "\x04"
+            && count($atomBaudChunks) === 1 && $atomBaudChunks[0]['data'] === pack('v', 300)
+            && count($atomTimingChunks) === 1 && $atomTimingChunks[0]['data'] === pack('g', 1201.0),
+        'Atom UEF identifies the Atom target and its cassette timing'
+    );
+    $check(count($atomDataChunks) === 3, 'Atom UEF stores its header, data, and checksum as defined-format chunks');
+    if(count($atomDataChunks) === 3) {
+        $atomBlock = $inspectAtomBlock($atomDataChunks[0]['data'], $atomDataChunks[1]['data'], $atomDataChunks[2]['data']);
+        $check($atomBlock['valid'], 'Atom cassette block checksum matches its header and program data');
+        $check(
+            $atomBlock['name'] === 'ATOM-DEMO' && $atomBlock['block'] === 0
+                && $atomBlock['length'] === strlen($atomExpected) && $atomBlock['flags'] === 0x40
+                && $atomBlock['exec'] === 0xC2B2 && $atomBlock['load'] === 0x2900
+                && $atomBlock['data'] === $atomExpected,
+            'Atom cassette block contains the selected name, addresses, flags, and memory program'
+        );
+    }
+
+    $atomAlias = $run(array($input, '-m', 'Acorn Atom', '-o', 'atom-alias.bin'), $work);
+    $check($atomAlias['status'] === 0, 'Acorn Atom display name is accepted as a machine alias');
+    $atomTooLongName = $run(array($input, '-m', 'ATOM', '-n', 'ATOM-CASSETTE-NAME', '-o', 'atom-bad-name.bin'), $work);
+    $check(
+        $atomTooLongName['status'] === 2
+            && strpos($atomTooLongName['output'], '1 to 13 printable ASCII characters') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-bad-name.bin')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'atom-bad-name.uef'),
+        'Atom rejects overlong explicit cassette names before writing either output'
+    );
+    $atomOutOfOrder = $writeFixture('atom-out-of-order.bas', "20 PRINT \"HI\"\n10 END\n");
+    $atomOutOfOrderResult = $run(array($atomOutOfOrder, '-m', 'ATOM', '-o', 'atom-out-of-order.bin'), $work);
+    $check($atomOutOfOrderResult['status'] === 2, 'Atom rejects non-increasing program line numbers');
+    $atomUnicode = $writeFixture('atom-unicode.bas', "10 PRINT \"café\"\n");
+    $atomUnicodeResult = $run(array($atomUnicode, '-m', 'ATOM', '-o', 'atom-unicode.bin'), $work);
+    $check($atomUnicodeResult['status'] === 2, 'Atom rejects source outside printable 7-bit ASCII');
+
+    $atomLongSource = '';
+    for($atomLine = 1; $atomLine <= 30; $atomLine++)
+        $atomLongSource .= ($atomLine * 10).' PRINT "0123456789"'."\n";
+    $atomLongInput = $writeFixture('atom-multi-block.bas', $atomLongSource);
+    $atomLongResult = $run(array($atomLongInput, '-m', 'ATOM', '-o', 'atom-multi-block.bin'), $work);
+    $atomLongProgram = is_file($work . DIRECTORY_SEPARATOR . 'atom-multi-block.bin')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'atom-multi-block.bin')
+        : '';
+    $atomLongUef = $readUef('atom-multi-block.uef');
+    $atomLongChunks = array_values(array_filter($atomLongUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $atomLongBlocksValid = $atomLongResult['status'] === 0 && strlen($atomLongProgram) > 256
+        && count($atomLongChunks) >= 6 && count($atomLongChunks) % 3 === 0;
+    $atomLongRestored = '';
+    if($atomLongBlocksValid) {
+        $atomBlockCount = count($atomLongChunks) / 3;
+        for($atomChunk = 0, $atomBlockIndex = 0; $atomChunk < count($atomLongChunks); $atomChunk += 3, $atomBlockIndex++) {
+            $block = $inspectAtomBlock(
+                $atomLongChunks[$atomChunk]['data'],
+                $atomLongChunks[$atomChunk + 1]['data'],
+                $atomLongChunks[$atomChunk + 2]['data']
+            );
+            $expectedFlags = 0x40
+                | ($atomBlockIndex < $atomBlockCount - 1 ? 0x80 : 0)
+                | ($atomBlockIndex === 0 ? 0 : 0x20);
+            $atomLongBlocksValid = $atomLongBlocksValid && $block['valid']
+                && $block['block'] === $atomBlockIndex
+                && $block['load'] === 0x2900 + $atomBlockIndex * 256
+                && $block['flags'] === $expectedFlags;
+            $atomLongRestored .= $block['data'];
+        }
+    }
+    $check(
+        $atomLongBlocksValid && $atomLongRestored === $atomLongProgram,
+        'Atom UEF splits long programs into numbered 256-byte blocks with valid checksums'
+    );
+
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
     foreach (array(
         'Oric-1' => array('ORIC1', '1.0'),
@@ -1273,7 +1402,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'cpc-basic.php', $work . DIRECTORY_SEPARATOR . 'cpc-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'msx-basic.php', $work . DIRECTORY_SEPARATOR . 'msx-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -1376,6 +1506,28 @@ try {
         is_file($work . DIRECTORY_SEPARATOR . 'web-oric.tap')
             && substr(file_get_contents($work . DIRECTORY_SEPARATOR . 'web-oric.tap'), 0, 4) === "\x16\x16\x16\x24",
         'web mode writes an Oric TAP file with its native leader and sync marker'
+    );
+    $response = $httpGet('input=sample.bas&m=ACORNATOM&n=ATOM-WEB-LONG&o=web-atom.bin');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-atom.bin') !== false
+            && strpos($response['body'], 'OK: wrote web-atom.uef') !== false,
+        'web mode accepts Atom and reports both output files'
+    );
+    $webAtomUef = $readUef('web-atom.uef');
+    $webAtomChunks = array_values(array_filter($webAtomUef['chunks'], function ($chunk) {
+        return $chunk['id'] === 0x0104;
+    }));
+    $webAtomHeader = isset($webAtomChunks[0]) ? substr($webAtomChunks[0]['data'], 3) : '';
+    $webAtomNameEnd = $webAtomHeader === '' ? false : strpos($webAtomHeader, "\x0D", 4);
+    $webAtomName = $webAtomNameEnd === false
+        ? ''
+        : substr($webAtomHeader, 4, $webAtomNameEnd - 4);
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-atom.bin')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-atom.uef')
+            && $webAtomName === 'ATOM-WEB-LONG',
+        'web mode writes both Atom formats and keeps the full 13-character tape name'
     );
     $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
     $check(

@@ -173,9 +173,9 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ORIC1, ATMOS\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum/BBC tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
+    echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
@@ -346,7 +346,11 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("N",$a) )
     {
         //The tape header only holds printable ASCII
-        $parseOptions->spectrumFilename = substr(preg_replace('/[^\x20-\x7E]/', '', $a['N']), 0, 10);
+        $machineForTapeName = isset($a['M'])
+            ? normalizeMachineType($a['M'])
+            : normalizeMachineType($parseOptions->machineType);
+        $nameLimit = isAcornAtomMachine($machineForTapeName) ? 13 : 10;
+        $parseOptions->spectrumFilename = substr(preg_replace('/[^\x20-\x7E]/', '', $a['N']), 0, $nameLimit);
     }
     if (array_key_exists("O",$a) )
     {
@@ -432,6 +436,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."cpc-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."msx-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."atari-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."oric-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."acorn-atom-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -442,6 +447,7 @@ define("DEFAULT_OUTPUT_BBC", "out.bbc");
 define("DEFAULT_OUTPUT_CPC", "out.bas");
 define("DEFAULT_OUTPUT_MSX", "out.bas");
 define("DEFAULT_OUTPUT_ATARI", "out.bas");
+define("DEFAULT_OUTPUT_ATOM", "out.bin");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 
@@ -484,6 +490,8 @@ function normalizeMachineType($machineType)
         "ORIC" => "ORIC1",
         "ORIC1" => "ORIC1",
         "ATMOS" => "ATMOS",
+        "ATOM" => "ACORNATOM",
+        "ACORNATOM" => "ACORNATOM",
         "ATARIBASICA" => "ATARIBASICA",
         "ATARIBASICREVA" => "ATARIBASICA",
         "ATARIBASICB" => "ATARIBASICB",
@@ -2299,6 +2307,15 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_BBC;
             break;
 
+        case "ACORNATOM" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "ATOM";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_ATOM;
+            break;
+
         case "MSX1" :
         case "MSX2" :
             $parseOptions->subMachine = $parseOptions->machineType;
@@ -2364,7 +2381,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ORIC1, ATMOS");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS");
         }
 }
 
@@ -2404,6 +2421,9 @@ function checkOutputFile(&$parseOptions)
             case "BBCMASTER" :
             case "ELECTRON" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BBC";
+                break;
+            case "ACORNATOM" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BIN";
                 break;
             case "ORIC1" :
             case "ATMOS" :
@@ -2474,8 +2494,15 @@ function checkOutputFile(&$parseOptions)
                 break;
             case "BBC":
             case "TOK":
-            case "UEF":
                 if(!isBbcMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "UEF":
+                if(!isBbcMachine($parseOptions->machineType) && !isAcornAtomMachine($parseOptions->machineType))
+                    Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
+                break;
+            case "BIN":
+                if(!isAcornAtomMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "BAS":
@@ -4564,6 +4591,13 @@ if(count($parseOptions->varAliases) > 0)
 if(isAtariMachine($parseOptions->machineType))
 {
     writeAtariOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isAcornAtomMachine($parseOptions->machineType))
+{
+    writeAcornAtomOutputs($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);
