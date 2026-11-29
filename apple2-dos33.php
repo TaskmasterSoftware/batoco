@@ -22,7 +22,7 @@ function apple2Dos33Filename($filename)
     return str_pad($encoded, 30, "\xA0");
 }
 
-function apple2Dos33BuildDisk($file, $filename)
+function apple2Dos33BuildDisk($file, $filename, $fileType = 0x01)
 {
     $diskTracks = 35;
     $sectorsPerTrack = 16;
@@ -33,7 +33,9 @@ function apple2Dos33BuildDisk($file, $filename)
     $pairsPerList = 122;
     $totalSectors = $diskTracks * $sectorsPerTrack;
     if(strlen($file) === 0 || strlen($file) > 65535)
-        Error("Apple II Integer BASIC disk files must be between 1 and 65535 bytes.");
+        Error("Apple II BASIC disk files must be between 1 and 65535 bytes.");
+    if(!in_array($fileType, array(0x01, 0x02), true))
+        Error("Apple II DOS 3.3 disks support Integer BASIC or Applesoft BASIC files only.");
 
     // Keep tracks 0-2 reserved as system tracks and track 17 for DOS metadata.
     $available = array();
@@ -47,7 +49,7 @@ function apple2Dos33BuildDisk($file, $filename)
     $dataSectorCount = (int)ceil(strlen($file) / $sectorSize);
     $listSectorCount = (int)ceil($dataSectorCount / $pairsPerList);
     if($dataSectorCount + $listSectorCount > count($available))
-        Error("Apple II Integer BASIC file does not fit on a DOS 3.3 disk.");
+        Error("Apple II BASIC file does not fit on a DOS 3.3 disk.");
 
     $trackSectorLists = array_slice($available, 0, $listSectorCount);
     $dataSectors = array_slice($available, $listSectorCount, $dataSectorCount);
@@ -88,7 +90,7 @@ function apple2Dos33BuildDisk($file, $filename)
     $catalog = str_repeat("\0", $sectorSize);
     $catalog[1] = "\0";
     $catalog[2] = "\0";
-    $entry = chr($trackSectorLists[0][0]).chr($trackSectorLists[0][1])."\x01";
+    $entry = chr($trackSectorLists[0][0]).chr($trackSectorLists[0][1]).chr($fileType);
     $entry .= apple2Dos33Filename($filename);
     $entry .= pack('v', $dataSectorCount + $listSectorCount);
     $catalog = substr_replace($catalog, $entry, 0x0B, strlen($entry));

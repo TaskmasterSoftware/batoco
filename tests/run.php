@@ -1507,7 +1507,7 @@ try {
         "10 A=1\n20 PRINT A\n30 END\n"
     );
     $apple2Result = $run(
-        array($apple2Input, '-m', 'Apple II Plus', '-o', 'apple2-native.bas'),
+        array($apple2Input, '-m', 'APPLE2', '-o', 'apple2-native.bas'),
         $work
     );
     $apple2BasPath = $work . DIRECTORY_SEPARATOR . 'apple2-native.bas';
@@ -1522,7 +1522,7 @@ try {
             && $apple2Bas === pack('v', strlen($apple2Program)).$apple2Program
             && is_file($apple2WavPath)
             && is_file($apple2DskPath),
-        'Apple II Plus creates a length-prefixed Integer BASIC file and both media outputs'
+        'Apple II Integer BASIC creates its length-prefixed file and both media outputs'
     );
 
     $apple2Wav = is_file($apple2WavPath) ? file_get_contents($apple2WavPath) : '';
@@ -1834,6 +1834,161 @@ try {
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-wrong-option.wav')
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-wrong-option.dsk'),
         'Apple II rejects cassette and model options that do not apply'
+    );
+
+    $apple2ApplesoftInput = $writeFixture(
+        'apple2-applesoft.bas',
+        "10 PRINT \"Hi; there\"\n20 A=3\n25 DIM A$(5),N(3)\n26 INPUT A$\n"
+            ."27 GET B$\n30 IF A<=2 THEN 50\n40 GOTO 10\n"
+            ."50 ? \"MiXeD\":REM Keep:case\n55 DATA 2,PRINT\n60 END\n"
+    );
+    $apple2ApplesoftAddress = 0x0801;
+    $apple2ApplesoftLine = function ($number, $tokens) use (&$apple2ApplesoftAddress) {
+        $body = pack('v', $number) . $tokens . "\0";
+        $nextAddress = $apple2ApplesoftAddress + 2 + strlen($body);
+        $line = pack('v', $nextAddress) . $body;
+        $apple2ApplesoftAddress = $nextAddress;
+        return $line;
+    };
+    $apple2ApplesoftProgram =
+        $apple2ApplesoftLine(10, "\xBA\"Hi; there\"")
+        . $apple2ApplesoftLine(20, "A\xD0" . '3')
+        . $apple2ApplesoftLine(25, "\x86" . 'A$(5),N(3)')
+        . $apple2ApplesoftLine(26, "\x84" . 'A$')
+        . $apple2ApplesoftLine(27, "\xBE" . 'B$')
+        . $apple2ApplesoftLine(30, "\xADA\xD1\xD0" . '2' . "\xC4" . '50')
+        . $apple2ApplesoftLine(40, "\xAB" . '10')
+        . $apple2ApplesoftLine(50, "\xBA\"MiXeD\":\xB2 Keep:case")
+        . $apple2ApplesoftLine(55, "\x83 2,PRINT")
+        . $apple2ApplesoftLine(60, "\x80")
+        . "\0\0";
+    $apple2ApplesoftPlus = $run(
+        array($apple2ApplesoftInput, '-m', 'Apple II Plus', '-o', 'apple2-applesoft-plus.bas'),
+        $work
+    );
+    $apple2ApplesoftBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-applesoft-plus.bas';
+    $apple2ApplesoftWavPath = $work . DIRECTORY_SEPARATOR . 'apple2-applesoft-plus.wav';
+    $apple2ApplesoftDskPath = $work . DIRECTORY_SEPARATOR . 'apple2-applesoft-plus.dsk';
+    $apple2ApplesoftBas = is_file($apple2ApplesoftBasPath)
+        ? file_get_contents($apple2ApplesoftBasPath)
+        : '';
+    $check(
+        $apple2ApplesoftPlus['status'] === 0
+            && $apple2ApplesoftBas === $apple2ApplesoftProgram
+            && is_file($apple2ApplesoftWavPath)
+            && is_file($apple2ApplesoftDskPath),
+        'Apple II Plus creates the Applesoft memory image, cassette WAV, and DOS 3.3 disk'
+    );
+
+    $apple2ApplesoftDisk = is_file($apple2ApplesoftDskPath)
+        ? file_get_contents($apple2ApplesoftDskPath)
+        : '';
+    $apple2ApplesoftDiskFile = $apple2ReadDiskFile($apple2ApplesoftDisk);
+    $check(
+        is_array($apple2ApplesoftDiskFile)
+            && $apple2ApplesoftDiskFile['type'] === 0x02
+            && $apple2ApplesoftDiskFile['name'] === 'APPLE2-APPLESOFT-PLUS'
+            && substr($apple2ApplesoftDiskFile['data'], 0, strlen($apple2ApplesoftProgram))
+                === $apple2ApplesoftProgram,
+        'Apple II Applesoft disk uses DOS 3.3 type A and stores unprefixed line links'
+    );
+
+    $apple2ApplesoftWav = is_file($apple2ApplesoftWavPath)
+        ? file_get_contents($apple2ApplesoftWavPath)
+        : '';
+    $apple2ApplesoftWavSamples = strlen($apple2ApplesoftWav) >= 44
+        ? unpack('V', substr($apple2ApplesoftWav, 40, 4))[1]
+        : 0;
+    $apple2ApplesoftTicks = 1000000;
+    $apple2ApplesoftPayloads = array(pack('v', strlen($apple2ApplesoftProgram)) . "\0", $apple2ApplesoftProgram);
+    foreach ($apple2ApplesoftPayloads as $payload) {
+        $checksum = 0xFF;
+        for ($byteIndex = 0; $byteIndex < strlen($payload); $byteIndex++) {
+            $checksum ^= ord($payload[$byteIndex]);
+        }
+        $record = $payload . chr($checksum);
+        $apple2ApplesoftTicks += 8192 * 1300 + 200 + 250;
+        for ($byteIndex = 0; $byteIndex < strlen($record); $byteIndex++) {
+            $byte = ord($record[$byteIndex]);
+            for ($bitIndex = 7; $bitIndex >= 0; $bitIndex--) {
+                $apple2ApplesoftTicks += (($byte >> $bitIndex) & 1) ? 1000 : 500;
+            }
+        }
+    }
+    $apple2ApplesoftExpectedSamples = (int) round($apple2ApplesoftTicks * 44100 / 1000000);
+    $check(
+        strlen($apple2ApplesoftWav) >= 44
+            && substr($apple2ApplesoftWav, 0, 4) === 'RIFF'
+            && unpack('V', substr($apple2ApplesoftWav, 24, 4))[1] === 44100
+            && $apple2ApplesoftWavSamples === $apple2ApplesoftExpectedSamples,
+        'Apple II Applesoft WAV accounts for its three-byte cassette header'
+    );
+
+    $apple2ApplesoftRuns = array();
+    $apple2ApplesoftSamples = substr($apple2ApplesoftWav, 44, $apple2ApplesoftWavSamples);
+    $apple2ApplesoftPosition = 0;
+    while ($apple2ApplesoftPosition < strlen($apple2ApplesoftSamples)
+        && ord($apple2ApplesoftSamples[$apple2ApplesoftPosition]) === 0x80) {
+        $apple2ApplesoftPosition++;
+    }
+    if ($apple2ApplesoftPosition < strlen($apple2ApplesoftSamples)) {
+        $runValue = $apple2ApplesoftSamples[$apple2ApplesoftPosition];
+        $runLength = 0;
+        for (; $apple2ApplesoftPosition < strlen($apple2ApplesoftSamples); $apple2ApplesoftPosition++) {
+            if ($apple2ApplesoftSamples[$apple2ApplesoftPosition] !== $runValue) {
+                $apple2ApplesoftRuns[] = $runLength;
+                $runValue = $apple2ApplesoftSamples[$apple2ApplesoftPosition];
+                $runLength = 0;
+            }
+            $runLength++;
+        }
+        if ($runLength > 0) {
+            $apple2ApplesoftRuns[] = $runLength;
+        }
+    }
+    $apple2Runs = $apple2ApplesoftRuns;
+    $apple2RunIndex = 0;
+    $apple2ApplesoftHeader = $apple2DecodeRecord(3);
+    $apple2ApplesoftDecodedProgram = $apple2DecodeRecord(strlen($apple2ApplesoftProgram));
+    $check(
+        $apple2ApplesoftHeader === pack('v', strlen($apple2ApplesoftProgram)) . "\0"
+            && $apple2ApplesoftDecodedProgram === $apple2ApplesoftProgram,
+        'Apple II Applesoft WAV decodes to its length/lock header and exact program bytes'
+    );
+
+    $apple2ApplesoftIIe = $run(
+        array($apple2ApplesoftInput, '-m', 'Apple IIe', '-o', 'apple2-applesoft-iie.bas'),
+        $work
+    );
+    $check(
+        $apple2ApplesoftIIe['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iie.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iie.wav')
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iie.dsk'),
+        'Apple IIe alias creates all Applesoft output formats'
+    );
+
+    $apple2ApplesoftIIc = $run(
+        array($apple2ApplesoftInput, '-m', 'Apple IIc', '-o', 'apple2-applesoft-iic.bas'),
+        $work
+    );
+    $check(
+        $apple2ApplesoftIIc['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic.dsk')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic.wav'),
+        'Apple IIc alias omits cassette WAV but creates BASIC and disk files'
+    );
+    $apple2ApplesoftIIcWav = $run(
+        array($apple2ApplesoftInput, '-m', 'APPLE2C', '-w', '-o', 'apple2-applesoft-iic-wav.bas'),
+        $work
+    );
+    $check(
+        $apple2ApplesoftIIcWav['status'] === 2
+            && strpos($apple2ApplesoftIIcWav['output'], 'no built-in cassette port') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic-wav.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic-wav.dsk'),
+        'Apple IIc rejects an explicit cassette WAV request before writing output'
     );
 
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
@@ -2206,7 +2361,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple1-basic.php', $work . DIRECTORY_SEPARATOR . 'apple1-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-basic.php', $work . DIRECTORY_SEPARATOR . 'apple2-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -2280,13 +2436,27 @@ try {
             && strpos($response['body'], 'OK: wrote web-apple2.bas') !== false
             && strpos($response['body'], 'OK: wrote web-apple2.wav') !== false
             && strpos($response['body'], 'OK: wrote web-apple2.dsk') !== false,
-        'web mode reports all Apple II output files'
+        'web mode reports Apple II Plus Applesoft output files'
     );
     $check(
         is_file($work . DIRECTORY_SEPARATOR . 'web-apple2.bas')
             && is_file($work . DIRECTORY_SEPARATOR . 'web-apple2.wav')
             && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2.dsk') === 35 * 16 * 256,
-        'web mode writes Apple II Integer BASIC, WAV, and DOS 3.3 disk outputs'
+        'web mode writes Apple II Applesoft, WAV, and DOS 3.3 disk outputs'
+    );
+    $response = $httpGet('input=sample.bas&m=APPLE2C&o=web-apple2c.bas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-apple2c.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2c.dsk') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2c.wav') === false,
+        'web mode omits unavailable Apple IIc cassette output'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-apple2c.bas')
+            && !is_file($work . DIRECTORY_SEPARATOR . 'web-apple2c.wav')
+            && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2c.dsk') === 35 * 16 * 256,
+        'web mode writes Apple IIc Applesoft and DOS 3.3 disk outputs only'
     );
     $response = $httpGet('input=sample.bas&m=APPLE1&ap=UNKNOWN&o=web-apple-unknown.bas');
     $check(

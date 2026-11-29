@@ -1,8 +1,9 @@
 # Apple II Integer BASIC output
 
-Select Apple II or Apple II Plus with `-m APPLE2`, `-m APPLEII`, or
-`-m "Apple II Plus"`. This profile produces three files from the same numbered
-source program:
+Select the Integer BASIC profile with `-m APPLE2`, `-m APPLEII`, or
+`-m APPLE2INTEGER`. `APPLE2PLUS`, `APPLE2E`, and `APPLE2C` select Applesoft
+BASIC instead; see the [Applesoft profile notes](Apple-II-Applesoft-support.md).
+The Integer BASIC profile produces three files from the same numbered source:
 
 - `.BAS`: DOS 3.3 Integer BASIC file data, with a two-byte little-endian
   token-program length followed by the tokenized program.
@@ -67,11 +68,10 @@ use the Apple I WAV loader or workspace conventions for these files.
 
 ## Apple II model note
 
-The converter emits Integer BASIC only; it does not translate to Applesoft
-BASIC. A stock Apple II Plus normally starts in Applesoft BASIC, so an Integer
-BASIC interpreter must be available separately before running a type-I file.
-Model selection controls the Apple II file formats, not the installed ROM
-contents.
+The `APPLE2` profile emits Integer BASIC only. A stock Apple II Plus normally
+starts in Applesoft BASIC, so an Integer BASIC interpreter must be available
+separately before running a type-I file. Model selection controls the selected
+BASIC and file formats, not the installed ROM contents.
 
 ## Reference assets and verification scope
 

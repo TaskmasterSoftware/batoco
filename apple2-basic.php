@@ -1,10 +1,10 @@
 <?php
 
-// Apple II / II Plus Integer BASIC files and cassette recordings.
+// Apple II Integer BASIC files and cassette recordings.
 
 function isApple2Machine($machineType)
 {
-    return strtoupper($machineType) === "APPLE2";
+    return in_array(strtoupper($machineType), array("APPLE2", "APPLE2PLUS", "APPLE2E", "APPLE2C"), true);
 }
 
 function apple2IntegerBasicNumberBytes($number, $lineNumber, $allow32768 = false)
