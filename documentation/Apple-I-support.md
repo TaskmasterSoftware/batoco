@@ -26,7 +26,10 @@ and program memory.
 
 ## Supported Woz BASIC subset
 
-Source lines must have ascending line numbers from 0 to 32767. Text is ASCII;
+Source lines must have ascending line numbers from 0 to 32767. Input follows
+native Woz BASIC syntax; alternate-dialect shorthand such as
+`IF (X>M) THEN GOTO 100` is rejected. Write that condition as
+`IF X>M THEN 100`. Text is ASCII;
 letters and string contents are converted to uppercase, matching the Apple I
 keyboard/display. The supported statements are:
 

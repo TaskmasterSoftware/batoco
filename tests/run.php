@@ -1368,6 +1368,47 @@ try {
         'Apple I rejects syntax outside the documented subset before creating outputs'
     );
 
+    $apple1FibonacciListing = "05 REM Fibonacci numbers\n"
+        ."10 LET M = 5000\n"
+        ."20 LET X = 1 : LET Y = 1\n"
+        ."30 IF (X>M) THEN GOTO 100\n"
+        ."40 PRINT X\n"
+        ."50 X = X + Y\n"
+        ."60 IF (Y>M) THEN GOTO 100\n"
+        ."70 PRINT Y\n"
+        ."80 Y = X + Y\n"
+        ."90 GOTO 30\n"
+        ."100 END\n";
+    $apple1FibonacciInput = $writeFixture('apple1-fibonacci.txt', $apple1FibonacciListing);
+    $apple1Fibonacci = $run(
+        array($apple1FibonacciInput, '-m', 'APPLE1', '-o', 'apple1-fibonacci-out.bas'),
+        $work
+    );
+    $check(
+        $apple1Fibonacci['status'] === 2
+            && strpos($apple1Fibonacci['output'], 'line 30 uses syntax outside the supported documented subset') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-fibonacci-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple1-fibonacci-out.wav'),
+        'Apple I rejects the alternate-dialect Fibonacci IF syntax'
+    );
+
+    $apple1FibonacciNative = str_replace(
+        array('IF (X>M) THEN GOTO 100', 'IF (Y>M) THEN GOTO 100'),
+        array('IF X>M THEN 100', 'IF Y>M THEN 100'),
+        $apple1FibonacciListing
+    );
+    $apple1FibonacciNativeInput = $writeFixture('apple1-fibonacci-native.txt', $apple1FibonacciNative);
+    $apple1FibonacciNativeResult = $run(
+        array($apple1FibonacciNativeInput, '-m', 'APPLE1', '-o', 'apple1-fibonacci-native-out.bas'),
+        $work
+    );
+    $check(
+        $apple1FibonacciNativeResult['status'] === 0
+            && filesize($work . DIRECTORY_SEPARATOR . 'apple1-fibonacci-native-out.bas') === 2048
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple1-fibonacci-native-out.wav'),
+        'Apple I accepts the Fibonacci listing in native Woz BASIC syntax'
+    );
+
     $apple1OutOfOrderInput = $writeFixture('apple1-out-of-order.bas', "20 END\n10 END\n");
     $apple1OutOfOrder = $run(
         array($apple1OutOfOrderInput, '-m', 'APPLE1', '-o', 'apple1-out-of-order.bas'),
