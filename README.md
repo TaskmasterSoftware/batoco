@@ -3,8 +3,9 @@
 **Ba**sic **To** **Co**de is a PHP converter for classic BASIC computers. It is
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
 Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Apple I Woz
-BASIC's documented subset, Amstrad CPC Locomotive BASIC, MSX BASIC 1.0/2.0,
-Atari BASIC Revisions A, B, and C, and Oric Extended BASIC 1.0/1.1.
+BASIC's documented subset, Apple II Integer BASIC, Amstrad CPC Locomotive BASIC,
+MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and Oric Extended BASIC
+1.0/1.1.
 
 ## Requirements
 
@@ -23,10 +24,11 @@ The input file comes first. Use `-m` to select a machine:
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
-`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, `ATMOS`, or `APPLE1`.
+`ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, `ATMOS`, `APPLE1`, or
+`APPLE2`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
-`Acorn Electron`, `Apple I`, `Apple-1`,
+`Acorn Electron`, `Apple I`, `Apple-1`, `Apple II`, `Apple II Plus`,
 `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC model numbers `464`, `664`,
 and `6128` are also accepted.
 
@@ -57,6 +59,9 @@ php batoco.php input.bas -m ACORNATOM -n DEMO -o demo.bin
 
 # Create an Apple I BASIC workspace and ACI WAV recording
 php batoco.php input.bas -m APPLE1 -o demo.bas
+
+# Create Apple II Integer BASIC, cassette WAV, and DOS 3.3 data disk
+php batoco.php input.bas -m APPLE2 -o demo.bas
 
 # Create a tokenized CPC BASIC file with an AMSDOS header
 php batoco.php input.bas -m CPC6128 -o demo-cpc.bas
@@ -117,6 +122,15 @@ both ACI ranges, enter `E2B3R` to warm-start BASIC, then type `RUN`. The initial
 implementation supports a documented subset of Woz BASIC and rejects other
 syntax rather than emitting an unverified tape. See
 [Apple I output and format notes](documentation/Apple-I-support.md).
+
+Apple II and Apple II Plus output always creates an Integer BASIC `.bas` file,
+a cassette `.wav`, and a non-bootable DOS 3.3 `.dsk` data disk with one type-I
+file. The disk can be used after booting DOS 3.3 from another disk; it does not
+include DOS system tracks. The initial converter supports a documented Integer
+BASIC subset and does not emit Applesoft BASIC. A stock Apple II Plus uses
+Applesoft BASIC by default, so Integer BASIC must be available on the system
+separately. See
+[Apple II output and format notes](documentation/Apple-II-support.md).
 
 ## Oric profiles
 

@@ -1502,6 +1502,275 @@ try {
         'Apple I rejects programs exceeding its default workspace'
     );
 
+    $apple2Input = $writeFixture(
+        'apple2-integer-source.bas',
+        "10 A=1\n20 PRINT A\n30 END\n"
+    );
+    $apple2Result = $run(
+        array($apple2Input, '-m', 'Apple II Plus', '-o', 'apple2-native.bas'),
+        $work
+    );
+    $apple2BasPath = $work . DIRECTORY_SEPARATOR . 'apple2-native.bas';
+    $apple2WavPath = $work . DIRECTORY_SEPARATOR . 'apple2-native.wav';
+    $apple2DskPath = $work . DIRECTORY_SEPARATOR . 'apple2-native.dsk';
+    $apple2Bas = is_file($apple2BasPath) ? file_get_contents($apple2BasPath) : '';
+    $apple2Program = "\x09\x0A\x00\xC1\x71\xB1\x01\x00\x01"
+        ."\x06\x14\x00\x62\xC1\x01"
+        ."\x05\x1E\x00\x51\x01";
+    $check(
+        $apple2Result['status'] === 0
+            && $apple2Bas === pack('v', strlen($apple2Program)).$apple2Program
+            && is_file($apple2WavPath)
+            && is_file($apple2DskPath),
+        'Apple II Plus creates a length-prefixed Integer BASIC file and both media outputs'
+    );
+
+    $apple2Wav = is_file($apple2WavPath) ? file_get_contents($apple2WavPath) : '';
+    $apple2WavSamples = strlen($apple2Wav) >= 44 ? unpack('V', substr($apple2Wav, 40, 4))[1] : 0;
+    $apple2ExpectedTicks = 1000000;
+    $apple2WavPayloads = array(pack('v', strlen($apple2Program)), $apple2Program);
+    $apple2ChecksummedPayloads = array();
+    foreach ($apple2WavPayloads as $payload) {
+        $checksum = 0xFF;
+        for ($byteIndex = 0; $byteIndex < strlen($payload); $byteIndex++) {
+            $checksum ^= ord($payload[$byteIndex]);
+        }
+        $record = $payload . chr($checksum);
+        $apple2ChecksummedPayloads[] = $record;
+        $apple2ExpectedTicks += 8192 * 1300 + 200 + 250;
+        for ($byteIndex = 0; $byteIndex < strlen($record); $byteIndex++) {
+            $byte = ord($record[$byteIndex]);
+            for ($bit = 7; $bit >= 0; $bit--) {
+                $apple2ExpectedTicks += (($byte >> $bit) & 1) ? 1000 : 500;
+            }
+        }
+    }
+    $apple2ExpectedSamples = (int) round($apple2ExpectedTicks * 44100 / 1000000);
+    $apple2WavValid = strlen($apple2Wav) >= 44
+        && substr($apple2Wav, 0, 4) === 'RIFF'
+        && substr($apple2Wav, 8, 4) === 'WAVE'
+        && unpack('v', substr($apple2Wav, 22, 2))[1] === 1
+        && unpack('V', substr($apple2Wav, 24, 4))[1] === 44100
+        && unpack('v', substr($apple2Wav, 34, 2))[1] === 8
+        && $apple2WavSamples === $apple2ExpectedSamples
+        && strlen($apple2Wav) === 44 + $apple2ExpectedSamples + ($apple2ExpectedSamples % 2);
+    $check($apple2WavValid, 'Apple II WAV has two correctly timed cassette records and a valid PCM header');
+
+    $apple2Runs = array();
+    if($apple2WavValid) {
+        $samples = substr($apple2Wav, 44, $apple2WavSamples);
+        $position = 0;
+        while ($position < strlen($samples) && ord($samples[$position]) === 0x80) {
+            $position++;
+        }
+        if ($position < strlen($samples)) {
+            $runValue = $samples[$position];
+            $runLength = 0;
+            for (; $position < strlen($samples); $position++) {
+                if ($samples[$position] !== $runValue) {
+                    $apple2Runs[] = $runLength;
+                    $runValue = $samples[$position];
+                    $runLength = 0;
+                }
+                $runLength++;
+            }
+            if ($runLength > 0) {
+                $apple2Runs[] = $runLength;
+            }
+        }
+    }
+    $apple2RunIndex = 0;
+    $apple2DecodeRecord = function ($payloadLength) use (&$apple2Runs, &$apple2RunIndex) {
+        for ($pulse = 0; $pulse < 16384; $pulse++) {
+            if (!isset($apple2Runs[$apple2RunIndex]) || $apple2Runs[$apple2RunIndex] < 27 || $apple2Runs[$apple2RunIndex] > 30) {
+                return false;
+            }
+            $apple2RunIndex++;
+        }
+        if (!isset($apple2Runs[$apple2RunIndex + 1])
+            || $apple2Runs[$apple2RunIndex] < 8 || $apple2Runs[$apple2RunIndex] > 9
+            || $apple2Runs[$apple2RunIndex + 1] < 10 || $apple2Runs[$apple2RunIndex + 1] > 12) {
+            return false;
+        }
+        $apple2RunIndex += 2;
+        $decoded = '';
+        for ($byteIndex = 0; $byteIndex < $payloadLength + 1; $byteIndex++) {
+            $byte = 0;
+            for ($bitIndex = 0; $bitIndex < 8; $bitIndex++) {
+                if (!isset($apple2Runs[$apple2RunIndex + 1])) {
+                    return false;
+                }
+                $firstPulse = $apple2Runs[$apple2RunIndex++];
+                $secondPulse = $apple2Runs[$apple2RunIndex++];
+                $firstBit = $firstPulse > 16;
+                $secondBit = $secondPulse > 16;
+                if ($firstBit !== $secondBit
+                    || ($firstBit && ($firstPulse < 21 || $firstPulse > 23 || $secondPulse < 21 || $secondPulse > 23))
+                    || (!$firstBit && ($firstPulse < 10 || $firstPulse > 12 || $secondPulse < 10 || $secondPulse > 12))) {
+                    return false;
+                }
+                $byte = ($byte << 1) | ($firstBit ? 1 : 0);
+            }
+            $decoded .= chr($byte);
+        }
+        $payload = substr($decoded, 0, $payloadLength);
+        $checksum = 0xFF;
+        for ($index = 0; $index < strlen($payload); $index++) {
+            $checksum ^= ord($payload[$index]);
+        }
+        if (ord($decoded[$payloadLength]) !== $checksum) {
+            return false;
+        }
+        return $payload;
+    };
+    $apple2FirstRecord = $apple2DecodeRecord(2);
+    $apple2SecondRecord = $apple2DecodeRecord(strlen($apple2Program));
+    $check(
+        $apple2FirstRecord === pack('v', strlen($apple2Program))
+            && $apple2SecondRecord === $apple2Program,
+        'Apple II WAV decodes to the length record and exact Integer BASIC bytes'
+    );
+
+    $apple2ReadDiskFile = function ($disk) {
+        if (strlen($disk) !== 35 * 16 * 256) {
+            return false;
+        }
+        $readSector = function ($track, $sector) use ($disk) {
+            if ($track < 0 || $track >= 35 || $sector < 0 || $sector >= 16) {
+                return false;
+            }
+            return substr($disk, ($track * 16 + $sector) * 256, 256);
+        };
+        $vtoc = $readSector(17, 0);
+        $catalog = $readSector(ord($vtoc[1]), ord($vtoc[2]));
+        $entry = substr($catalog, 11, 35);
+        $track = ord($entry[0]);
+        $sector = ord($entry[1]);
+        $type = ord($entry[2]);
+        $fileSectors = unpack('v', substr($entry, 33, 2))[1];
+        $name = '';
+        for ($index = 3; $index < 33; $index++) {
+            $name .= chr(ord($entry[$index]) & 0x7F);
+        }
+        $name = trim($name);
+        $data = '';
+        $listCount = 0;
+        while ($track !== 0) {
+            $list = $readSector($track, $sector);
+            if ($list === false || ++$listCount > 8) {
+                return false;
+            }
+            for ($pairOffset = 12; $pairOffset < 256; $pairOffset += 2) {
+                $dataTrack = ord($list[$pairOffset]);
+                $dataSector = ord($list[$pairOffset + 1]);
+                if ($dataTrack === 0 && $dataSector === 0) {
+                    break;
+                }
+                $data .= $readSector($dataTrack, $dataSector);
+            }
+            $track = ord($list[1]);
+            $sector = ord($list[2]);
+        }
+        return array(
+            'type' => $type,
+            'name' => $name,
+            'fileSectors' => $fileSectors,
+            'listCount' => $listCount,
+            'data' => $data,
+            'vtoc' => $vtoc
+        );
+    };
+    $apple2Disk = is_file($apple2DskPath) ? file_get_contents($apple2DskPath) : '';
+    $apple2DiskFile = $apple2ReadDiskFile($apple2Disk);
+    $apple2DskValid = is_array($apple2DiskFile)
+        && $apple2DiskFile['type'] === 0x01
+        && $apple2DiskFile['name'] === 'APPLE2-NATIVE'
+        && $apple2DiskFile['fileSectors'] === 2
+        && $apple2DiskFile['listCount'] === 1
+        && substr($apple2DiskFile['data'], 0, strlen($apple2Bas)) === $apple2Bas
+        && ord($apple2DiskFile['vtoc'][0x34]) === 35
+        && ord($apple2DiskFile['vtoc'][0x35]) === 16
+        && substr($apple2Disk, 0, 3 * 16 * 256) === str_repeat("\0", 3 * 16 * 256);
+    $check($apple2DskValid, 'Apple II DSK catalog, allocation list, and type-I file reconstruct correctly');
+
+    $apple2FlowInput = $writeFixture(
+        'apple2-flow.bas',
+        "10 FOR I=1 TO 3:PRINT \"HI\":NEXT I\n20 IF I>=3 THEN 40\n30 GOTO 20\n40 RETURN\n"
+    );
+    $apple2FlowResult = $run(
+        array($apple2FlowInput, '-m', 'APPLE2', '-o', 'apple2-flow.bas'),
+        $work
+    );
+    $apple2FlowBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-flow.bas';
+    $apple2FlowBas = is_file($apple2FlowBasPath) ? file_get_contents($apple2FlowBasPath) : '';
+    $apple2ForTokens = "\x55\xC9\x56\xB1\x01\x00\x57\xB3\x03\x00"
+        ."\x03\x61\x28\xC8\xC9\x29\x03\x59\xC9\x01";
+    $check(
+        $apple2FlowResult['status'] === 0
+            && strpos($apple2FlowBas, $apple2ForTokens) !== false
+            && strpos($apple2FlowBas, "\x60\xC9\x18\xB3\x03\x00\x25\xB4\x28\x00") !== false,
+        'Apple II tokenizes FOR/NEXT, literal PRINT, IF comparisons, and line targets'
+    );
+
+    require_once $root . DIRECTORY_SEPARATOR . 'apple2-dos33.php';
+    $apple2ChainFile = str_repeat('C', 122 * 256 + 1);
+    $apple2ChainDisk = apple2Dos33BuildDisk($apple2ChainFile, 'CHAIN.BAS');
+    $apple2ChainFileInfo = $apple2ReadDiskFile($apple2ChainDisk);
+    $check(
+        is_array($apple2ChainFileInfo)
+            && $apple2ChainFileInfo['type'] === 0x01
+            && $apple2ChainFileInfo['listCount'] === 2
+            && substr($apple2ChainFileInfo['data'], 0, strlen($apple2ChainFile)) === $apple2ChainFile,
+        'Apple II DOS 3.3 disk chains data files across multiple track-sector lists'
+    );
+
+    $apple2UnsupportedInput = $writeFixture('apple2-unsupported.bas', "10 INPUT A\n");
+    $apple2Unsupported = $run(
+        array($apple2UnsupportedInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-out.bas'),
+        $work
+    );
+    $check(
+        $apple2Unsupported['status'] === 2
+            && strpos($apple2Unsupported['output'], 'outside the supported subset') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-out.dsk'),
+        'Apple II rejects unsupported statements before creating any output'
+    );
+
+    $apple2OversizeLines = array();
+    for ($lineIndex = 1; $lineIndex <= 320; $lineIndex++) {
+        $apple2OversizeLines[] = $lineIndex . ' REM ' . str_repeat('A', 115);
+    }
+    $apple2OversizeInput = $writeFixture(
+        'apple2-oversize.bas',
+        implode("\n", $apple2OversizeLines) . "\n"
+    );
+    $apple2Oversize = $run(
+        array($apple2OversizeInput, '-m', 'APPLE2', '-o', 'apple2-oversize-out.bas'),
+        $work
+    );
+    $check(
+        $apple2Oversize['status'] === 2
+            && strpos($apple2Oversize['output'], 'exceeds the default 48 KB DOS 3.3 workspace') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-oversize-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-oversize-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-oversize-out.dsk'),
+        'Apple II rejects programs that exceed the default DOS 3.3 memory range'
+    );
+    $apple2WrongOptions = $run(
+        array($apple2Input, '-m', 'APPLE2', '-n', 'DEMO', '-o', 'apple2-wrong-option.bas'),
+        $work
+    );
+    $check(
+        $apple2WrongOptions['status'] === 2
+            && strpos($apple2WrongOptions['output'], 'does not use -a, -f, -n') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-wrong-option.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-wrong-option.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-wrong-option.dsk'),
+        'Apple II rejects cassette and model options that do not apply'
+    );
+
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
     foreach (array(
         'Oric-1' => array('ORIC1', '1.0'),
@@ -1870,7 +2139,9 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'atari-basic.php', $work . DIRECTORY_SEPARATOR . 'atari-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'oric-basic.php', $work . DIRECTORY_SEPARATOR . 'oric-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php', $work . DIRECTORY_SEPARATOR . 'acorn-atom-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'apple1-basic.php', $work . DIRECTORY_SEPARATOR . 'apple1-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple1-basic.php', $work . DIRECTORY_SEPARATOR . 'apple1-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-basic.php', $work . DIRECTORY_SEPARATOR . 'apple2-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -1937,6 +2208,20 @@ try {
         strlen($webAppleWorkspace) === 2048
             && is_file($work . DIRECTORY_SEPARATOR . 'web-apple.wav'),
         'web mode writes the selected WOZ workspace and ACI WAV'
+    );
+    $response = $httpGet('input=sample.bas&m=APPLE2PLUS&o=web-apple2.bas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-apple2.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2.wav') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2.dsk') !== false,
+        'web mode reports all Apple II output files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-apple2.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-apple2.wav')
+            && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2.dsk') === 35 * 16 * 256,
+        'web mode writes Apple II Integer BASIC, WAV, and DOS 3.3 disk outputs'
     );
     $response = $httpGet('input=sample.bas&m=APPLE1&ap=UNKNOWN&o=web-apple-unknown.bas');
     $check(

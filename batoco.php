@@ -173,19 +173,19 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1\n";
+    echo "        -m      set machine type: SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
     echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for SPECTRUM and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I always creates WAV).\n";
+    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II always create WAV).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
     echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
-    echo "        -dsk    CPC only: make a .DSK disk image holding an AMSDOS BASIC file (named by the output file).\n";
+    echo "        -dsk    CPC only: make an AMSDOS .DSK; Apple II always creates a DOS 3.3 data .DSK.\n";
     echo "        -cdt    CPC only: make a native cassette .CDT image for stock machines (named by the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
     echo "        -ap     Apple I BASIC profile (currently WOZ).\n";
@@ -311,16 +311,16 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1)
+// m=<Machine>              : machine type (SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only support for SPECTRUM or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
-// w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I always creates WAV)
+// w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and II always create WAV)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
 // d=on                     : C64 only, make a .D64 disk image holding the program (named by n= or the output file)
-// dsk=on                   : CPC only, make a .DSK disk image holding an AMSDOS BASIC file
+// dsk=on                   : CPC only, make an AMSDOS .DSK; Apple II always creates a DOS 3.3 data .DSK
 // cdt=on                   : CPC only, make a native cassette .CDT image
 // dn=<DiskName>            : C64 only, the name of the disk in the image (up to 16 characters)
 // ap=<Profile>             : Apple I BASIC output profile (currently WOZ)
@@ -442,6 +442,8 @@ require_once __DIR__.DIRECTORY_SEPARATOR."atari-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."oric-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."acorn-atom-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple1-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."apple2-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."apple2-dos33.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -501,6 +503,10 @@ function normalizeMachineType($machineType)
         "APPLE1" => "APPLE1",
         "APPLEI" => "APPLE1",
         "APPLE1HUSTON" => "APPLE1",
+        "APPLE2" => "APPLE2",
+        "APPLEII" => "APPLE2",
+        "APPLE2PLUS" => "APPLE2",
+        "APPLEIIPLUS" => "APPLE2",
         "ATOM" => "ACORNATOM",
         "ACORNATOM" => "ACORNATOM",
         "ATARIBASICA" => "ATARIBASICA",
@@ -2340,6 +2346,15 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = "out.bas";
             break;
 
+        case "APPLE2" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "APPLE2";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = "out.bas";
+            break;
+
         case "MSX1" :
         case "MSX2" :
             $parseOptions->subMachine = $parseOptions->machineType;
@@ -2405,7 +2420,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2");
         }
 }
 
@@ -2451,6 +2466,7 @@ function checkOutputFile(&$parseOptions)
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BIN";
                 break;
             case "APPLE1" :
+            case "APPLE2" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
                 break;
             case "ORIC1" :
@@ -2509,7 +2525,7 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
                 break;
             case "DSK":
-                if(!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk)
+                if(!isApple2Machine($parseOptions->machineType) && (!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk))
                     Warning("Use -dsk with a CPC machine to make a DSK disk image.");
                 break;
             case "CDT":
@@ -2535,7 +2551,8 @@ function checkOutputFile(&$parseOptions)
                 break;
             case "BAS":
                 if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType)
-                    && !isAtariMachine($parseOptions->machineType) && !isApple1Machine($parseOptions->machineType))
+                    && !isAtariMachine($parseOptions->machineType) && !isApple1Machine($parseOptions->machineType)
+                    && !isApple2Machine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "CAS":
@@ -2543,7 +2560,7 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use an MSX or Atari profile for a CAS cassette image.");
                 break;
             case "WAV":
-                if(!$parseOptions->outputWav && !isApple1Machine($parseOptions->machineType))
+                if(!$parseOptions->outputWav && !isApple1Machine($parseOptions->machineType) && !isApple2Machine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -w to make a WAV recording.");
                 break;
             case "O":
@@ -4068,9 +4085,9 @@ if($parseOptions->outputCdt)
 }
 if($parseOptions->outputDsk)
 {
-    if(!isCpcMachine($parseOptions->machineType))
+    if(!isCpcMachine($parseOptions->machineType) && !isApple2Machine($parseOptions->machineType))
         Error("DSK disk images are only available for Amstrad CPC machines (-m CPC464, CPC664 or CPC6128).");
-    if($parseOptions->outputRawFileMode || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode)
+    if(isCpcMachine($parseOptions->machineType) && ($parseOptions->outputRawFileMode || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode))
         Error("Choose DSK output alone; -dsk can't be used with -r, -d, -w, -z or -3.");
 }
 checkOutputFile($parseOptions);
@@ -4095,6 +4112,7 @@ if($parseOptions->outputWav)
         case "LAMBDA":
         case "O80":
         case "APPLE1":
+        case "APPLE2":
             break;
         case "PRG":
             Error("WAV output isn't available for Commodore PRG files.");
@@ -4636,6 +4654,20 @@ if(isAcornAtomMachine($parseOptions->machineType))
 if(isApple1Machine($parseOptions->machineType))
 {
     writeApple1Outputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isApple2Machine($parseOptions->machineType))
+{
+    if($parseOptions->outputRawFileMode || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode
+        || $parseOptions->outputD64 || $parseOptions->outputCdt)
+        Error("Apple II always creates Integer BASIC .BAS, cassette .WAV, and DOS 3.3 data .DSK outputs.");
+    if($parseOptions->parseREM || $parseOptions->autostartLine != 0x8000
+        || $parseOptions->spectrumFilename !== "out.tap" || $parseOptions->commodoreSwapCase
+        || $parseOptions->diskName !== null || $parseOptions->apple1BasicProfile !== null)
+        Error("Apple II does not use -a, -f, -n, -cs, -dn or -ap; use the output basename for the DOS filename.");
+    writeApple2Outputs($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);
