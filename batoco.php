@@ -5212,7 +5212,7 @@ foreach ($basicLines as $CurrentLine)
             //If Timex or Spectrum Next check for ON ERR
             if($parseOptions->machineType == "TIMEX"  or $parseOptions->machineType == "NEXT")
             {
-                if(strcasecmp($TextBuffer2,"ON") == 0)
+                if(strcasecmp($TextBuffer,"ON") == 0)
                 {
                     //Set TempPtr to current location we will need this to go back to if it is a variable named DEF
                     $TempPtr = $Ptr;

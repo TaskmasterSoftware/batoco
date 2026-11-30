@@ -617,6 +617,22 @@ try {
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
     $checkFileHash('spectrum.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
 
+    $timexOnErrInput = $writeFixture(
+        'timex-on-err.bas',
+        "10 ON ERR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"
+    );
+    $timexOnErr = $run(
+        array($timexOnErrInput, '-m', 'TIMEX', '-r', '-o', 'timex-on-err.tap'),
+        $work
+    );
+    $check($timexOnErr['status'] === 0, 'Timex ON ERR conversion succeeds');
+    $timexOnErrBytes = file_get_contents($work . DIRECTORY_SEPARATOR . 'timex-on-err.tap');
+    $check(
+        strpos($timexOnErrBytes, "\x7B\xEC") !== false
+            && strpos($timexOnErrBytes, 'ONERR') === false,
+        'Timex ON ERR is written as its keyword token before GOTO'
+    );
+
     $result = $run(array($input, '-m', 'Spectrum 16K', '-o', 'spectrum-16k.tap'), $work);
     $check($result['status'] === 0, 'Spectrum 16K accepts programs within its RAM limit');
     $checkFileHash('spectrum-16k.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
