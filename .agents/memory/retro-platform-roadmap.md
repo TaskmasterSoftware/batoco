@@ -3,8 +3,8 @@ name: Retro-platform roadmap
 description: The agreed sequence for adding retro-computer support to batoco.
 ---
 
-Add support for other Commodore machines before moving on to popular 1980s micros. The user selected this Commodore order: VIC-20, PET/CBM, Plus/4, Commodore 128. BBC profiles include Model A (BASIC I), Model B (BASIC II), Master (BASIC IV), and Electron (BASIC II), with tokenized programs and UEF tapes. The user requested Model A before moving on to Apple. The remaining order is Amstrad CPC, MSX, Atari 8-bit, Acorn, and Apple. Acorn Atom BASIC is the selected Acorn target. Add Oric-1 and Atmos after those planned families.
+The earlier expansion order covered Commodore, BBC, CPC, MSX, Atari, Acorn, Apple, and Oric targets. The current queue is limited to 8-bit computers: SAM Coupé first, followed by TRS-80 Models I/III/4, Tandy Color Computer and Dragon 32/64, Japanese micros (Sharp MZ, NEC PC-8001/8801, Fujitsu FM-7), Thomson MO5/TO7/TO9, and Enterprise 64/128. The user prioritized SAM Coupé because the project already has substantial Sinclair support.
 
-**Why:** The user gave this staged roadmap, selected Acorn Atom BASIC for the Acorn stage, asked to include BBC Model A before Apple, and asked to add Oric-1 and Atmos after the planned sequence.
+**Why:** The user explicitly limited the next phase to 8-bit computers and selected SAM Coupé as the first target, then asked to follow the previously recommended candidates. SAM Coupé is a natural first step given the project's existing Sinclair support.
 
-**How to apply:** Finish the selected Commodore targets before moving to BBC support, include Model A before Apple, then follow the agreed order for later computer families. Implement Acorn Atom before Apple; keep Oric-1 and Atmos after Apple unless the user changes the order.
+**How to apply:** Keep the next platform work in this order: SAM Coupé; TRS-80; Color Computer/Dragon; Japanese micros; Thomson; Enterprise. Keep 16-bit machines such as the TI-99/4A outside this scope unless the user changes it.
