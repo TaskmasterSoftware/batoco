@@ -31,10 +31,9 @@ to 32767. Source lines are limited to 128 characters. It supports:
   variables. DIM bounds must be literal values from 1 to 255. Numeric arrays
   have indices from zero through the declared bound; a string bound is its
   maximum character length. Declare each array or string before using it.
-- String-variable assignments from literals, other string variables, substring
-  reads, or concatenations using `+`; substring destinations also accept
-  `name$(start,length)=value`. These tokenized forms are not all compatible
-  with the native Integer BASIC ROM; see the execution check below.
+- String-variable assignments from literals, other string variables, or
+  substring reads. String concatenation using `+` is rejected because the
+  native Integer BASIC ROM reports `SYNTAX ERR` for it.
 - String `PRINT`, plus numeric `LEN(string)` and `ASC(string)` expressions.
   Native Integer BASIC substring positions are one-based:
   `name$(1,length)` selects the first characters.
@@ -44,12 +43,13 @@ to 32767. Source lines are limited to 128 characters. It supports:
 - Multiple statements separated by colons, except that a `REM` consumes the
   rest of its line
 
-Unsupported commands and expression forms fail before output files are
-written. This is an initial documented subset, not a complete Integer BASIC
-interpreter or Applesoft tokenizer. It does not support multidimensional or
-string arrays, substring destinations without both a start and length, `INPUT`,
-arbitrary multi-item `PRINT` lists, or Applesoft-only functions such as `LEFT$`,
-`RIGHT$`, and `MID$`.
+Unsupported commands and expression forms detected by the converter fail
+before output files are written. This is an initial documented subset, not a
+complete Integer BASIC interpreter or Applesoft tokenizer. It does not support
+multidimensional or string arrays, `INPUT`, arbitrary multi-item `PRINT` lists,
+or Applesoft-only functions such as `LEFT$`, `RIGHT$`, and `MID$`. Substring
+destinations are known to fail on the native ROM but are not yet rejected by
+the converter.
 
 Apple II Integer BASIC uses signed 16-bit integers. The converter limits the
 tokenized program to the default `$0800–$95FF` BASIC workspace of a 48 KB
@@ -79,7 +79,7 @@ BASIC and file formats, not the installed ROM contents.
 
 ## Runtime execution check
 
-The source fixture `tests/fixtures/apple2-strings.bas` was entered and run in
+The earlier string fixture was entered and run in
 `izapplebasic` version `v0.0.0-20260812160757-426efd04270a` with
 `-language integer -r`. This emulator runs the Apple II Integer BASIC ROM on
 an emulated 6502; its embedded ROMs mean no external ROM files were needed.
@@ -104,7 +104,8 @@ The fixture did **not** produce its intended results:
 - Its intended visible results are `HI!`, `1`, `7`, `3`, and `200` (the
   Apple II character code for `H`).
 - `T$=S$(0,2)+"!"` and the two `S$(start,length)=value` lines were rejected
-  with `SYNTAX ERR`.
+  with `SYNTAX ERR`. The converter now rejects string concatenation instead
+  of emitting that unsupported token sequence.
 - The run printed a blank line for the still-empty `T$`, then `1`, `7`, and
   `0` for `LEN(T$)`, before stopping at line 100 with `STRING ERR` on the
   zero-based `S$(0,1)` expression.
@@ -113,10 +114,10 @@ The fixture did **not** produce its intended results:
   Apple II high bit set). A one-based substring read such as `A$(1,4)` returned
   the first four characters.
 
-Thus the existing token-byte tests do not establish that the emitted string
-program runs on native Integer BASIC. The fixture's concatenation,
-substring-destination assignments, and zero-based substring positions need to
-be reconciled with the ROM before its intended output can be claimed.
+The token-byte tests establish the encoded forms only; they do not establish
+that the entire string fixture runs on native Integer BASIC. Substring
+destinations and zero-based substring positions also remain incompatible with
+the ROM.
 
 ## Reference assets and verification scope
 

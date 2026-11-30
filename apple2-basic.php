@@ -181,12 +181,7 @@ function apple2IntegerBasicStringExpressionBytes($source, $lineNumber)
             continue;
         }
         if($source[$position] === "+" && !$expectingValue)
-        {
-            $bytes .= "\x12";
-            $position++;
-            $expectingValue = true;
-            continue;
-        }
+            Error("Apple II Integer BASIC line ".$lineNumber." does not support string concatenation with '+'.");
         Error("Apple II Integer BASIC line ".$lineNumber." has unsupported string expression syntax near '".$source[$position]."'.");
     }
     if($bytes === "" || $expectingValue)

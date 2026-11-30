@@ -1754,8 +1754,7 @@ try {
             ."\xD4\x40\x2A\xB8\x08\x00\x72")
         .$apple2StringLine(20, "\xC1\x2A\xB1\x01\x00\x72\x71\xB7\x07\x00")
         .$apple2StringLine(30, "\xD3\x40\x71\x28\xC8\xC9\xA0\xD4\xC8\xC5\xD2\xC5\x29")
-        .$apple2StringLine(40, "\xD4\x40\x71\xD3\x40\x2D\xB0\x00\x00\x3E\xB2\x02\x00\x72"
-            ."\x12\x28\xA1\x29")
+        .$apple2StringLine(40, "\xD4\x40\x71\xD3\x40\x2D\xB1\x01\x00\x3E\xB2\x02\x00\x72")
         .$apple2StringLine(50, "\xD3\x40\x2D\xB2\x02\x00\x3E\xB3\x03\x00\x72\x71"
             ."\x28\xD8\xD9\xDA\x29")
         .$apple2StringLine(60, "\xD3\x40\x2D\xB6\x06\x00\x3E\xB2\x02\x00\x72\x71"
@@ -1856,6 +1855,29 @@ try {
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-malformed-substring-out.wav')
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-malformed-substring-out.dsk'),
         'Apple II rejects unsupported array and string syntax before creating outputs'
+    );
+
+    $apple2ConcatenationInput = $writeFixture(
+        'apple2-string-concatenation.bas',
+        "10 DIM A$(8)\n20 A$=\"HI\"+\"!\"\n"
+    );
+    $apple2Concatenation = $run(
+        array(
+            $apple2ConcatenationInput,
+            '-m',
+            'APPLE2',
+            '-o',
+            'apple2-string-concatenation-out.bas'
+        ),
+        $work
+    );
+    $check(
+        $apple2Concatenation['status'] === 2
+            && strpos($apple2Concatenation['output'], "does not support string concatenation with '+'") !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-string-concatenation-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-string-concatenation-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-string-concatenation-out.dsk'),
+        'Apple II rejects string concatenation before creating any output'
     );
 
     $apple2OversizeLines = array();
