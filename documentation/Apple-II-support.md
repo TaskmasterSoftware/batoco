@@ -83,6 +83,21 @@ The source fixture `tests/fixtures/apple2-strings.bas` was entered and run in
 `izapplebasic` version `v0.0.0-20260812160757-426efd04270a` with
 `-language integer -r`. This emulator runs the Apple II Integer BASIC ROM on
 an emulated 6502; its embedded ROMs mean no external ROM files were needed.
+An isolated middle-and-end replacement check was also run:
+
+```basic
+10 DIM S$(8)
+20 S$="ABCDEFGH"
+30 S$(3,3)="XYZ"
+35 PRINT S$
+40 S$(7,2)="OK"
+45 PRINT S$
+50 END
+```
+
+The emulator reported `SYNTAX ERR` at both assignment lines. The two
+subsequent prints were `ABCDEFGH` and `ABCDEFGH`, respectively, so neither
+replacement changed the string.
 
 The fixture did **not** produce its intended results:
 
