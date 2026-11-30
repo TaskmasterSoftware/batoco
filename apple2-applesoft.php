@@ -295,7 +295,8 @@ function writeApple2ApplesoftOutputs($basicLines, $parseOptions)
     if(isApple2CassetteMachine($parseOptions->machineType))
         $files["wav"] = $base.".wav";
     $files["dsk"] = $base.".dsk";
-    $disk = apple2Dos33BuildDisk($encoded["file"], $files["bas"], 0x02);
+    $diskFile = pack('v', strlen($encoded["file"])).$encoded["file"];
+    $disk = apple2Dos33BuildDisk($diskFile, $files["bas"], 0x02);
 
     if(@file_put_contents($files["bas"], $encoded["file"]) === false)
         Error("Unable to write Apple II Applesoft BASIC file ".$files["bas"].".");

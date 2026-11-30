@@ -8,3 +8,4 @@
 - [Apple I emulator verification](apple1-emulator-verification.md) — treat the supplied Huston image as an interpreter ROM with a different display port, not as an output-memory dump.
 - [Apple I source dialect](apple1-source-dialect.md) — keep Apple I input in native Woz BASIC syntax; do not add other dialects' shorthand without user approval.
 - [Apple II MAME setup](apple2-mame-verification.md) — DOS floppy boot needs separate Disk II controller firmware in addition to the Apple II system ROMs.
+- [DOS 3.3 Applesoft file header](apple2-dos33-applesoft.md) — type-A disk payloads begin with a 16-bit length; the in-memory Applesoft program does not.

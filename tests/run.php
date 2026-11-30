@@ -1924,13 +1924,14 @@ try {
         ? file_get_contents($apple2ApplesoftDskPath)
         : '';
     $apple2ApplesoftDiskFile = $apple2ReadDiskFile($apple2ApplesoftDisk);
+    $apple2ApplesoftDiskPayload = pack('v', strlen($apple2ApplesoftProgram)).$apple2ApplesoftProgram;
     $check(
         is_array($apple2ApplesoftDiskFile)
             && $apple2ApplesoftDiskFile['type'] === 0x02
             && $apple2ApplesoftDiskFile['name'] === 'APPLE2-APPLESOFT-PLUS'
-            && substr($apple2ApplesoftDiskFile['data'], 0, strlen($apple2ApplesoftProgram))
-                === $apple2ApplesoftProgram,
-        'Apple II Applesoft disk uses DOS 3.3 type A and stores unprefixed line links'
+            && substr($apple2ApplesoftDiskFile['data'], 0, strlen($apple2ApplesoftDiskPayload))
+                === $apple2ApplesoftDiskPayload,
+        'Apple II Applesoft disk stores the DOS 3.3 length prefix and tokenized program'
     );
 
     $apple2ApplesoftWav = is_file($apple2ApplesoftWavPath)

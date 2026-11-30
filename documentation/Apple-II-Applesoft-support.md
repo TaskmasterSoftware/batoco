@@ -12,7 +12,8 @@ The output set is:
   tokenized content, and a zero byte. A final zero address ends the program;
   the file does not have an extra length prefix.
 - `.DSK`: a raw 143,360-byte DOS 3.3 image with one Applesoft type-A file. It
-  is a data disk, not a bootable DOS disk.
+  is a data disk, not a bootable DOS disk. The type-A file starts with its
+  two-byte little-endian program length, followed by the tokenized program.
 - `.WAV`: Apple II cassette audio on Apple II Plus and IIe. The first cassette
   record contains the two-byte program length and a zero lock flag; the second
   contains the Applesoft program. Apple IIc does not have a built-in cassette
@@ -39,12 +40,18 @@ statement forms fail before output files are written. Applesoft numbers remain
 text in the tokenized program; unlike Integer BASIC, they are not encoded as
 16-bit integer constants.
 
-## Reference and verification scope
+## Runtime verification
 
-The `.BAS` and cassette layouts follow the documented Applesoft and Apple II
-cassette structures. Tests check exact line pointers and tokens, decode the
-WAV records, and reconstruct the DOS 3.3 type-A file. Emulator execution is
-not claimed without a complete Apple II ROM setup.
+The generated disk was tested in MAME 0.277 using its Apple IIe emulation and
+an Apple DOS 3.3 boot disk (volume 32) in drive 1. The generated Applesoft data
+disk was mounted in drive 2. `CATALOG,D2` listed the file as type `A`,
+`LOAD APPLE2-SMOKE,D2` loaded it, and `RUN` displayed `DOS 3.3 OK`. MAME's
+optional slot 4 Mockingboard was set to `4play` because the supplied ROM set
+does not include the Mockingboard speech-chip ROM; this does not affect DOS or
+Applesoft disk operation.
+
+Tests also check exact line pointers and tokens, decode the WAV records, and
+reconstruct the DOS 3.3 type-A file including its length prefix.
 
 References:
 
