@@ -61,6 +61,12 @@ character ROM whose checksum differs from MAME's marked-bad-dump reference, so
 MAME warns that the machine might not run correctly. Despite that warning, the
 DOS 3.3 boot, disk load, and Applesoft output were observed.
 
+The Apple IIc disk path was also tested in MAME 0.277 using its `apple2c`
+emulation. The Apple DOS 3.3 volume 32 boot disk was in drive 1 and the
+generated `APPLE2C-SMOKE.dsk` was in drive 2. `CATALOG,D2` listed
+`APPLE2C-SMOKE` as type `A` with two sectors; `LOAD APPLE2C-SMOKE,D2`
+followed by `RUN` visibly displayed `DOS 3.3 IIc OK`.
+
 Tests also check exact line pointers and tokens, decode the supported-model
 WAV records, and reconstruct DOS 3.3 type-A files including their length
 prefixes. A larger Applesoft fixture exceeds 512 token bytes; its disk test
