@@ -274,6 +274,14 @@ The Replit VICE package provides these; other systems may need a local VICE ROM
 setup. ROMs are not copied into the repository. Generated disks and emulator
 logs stay in the ignored `generated-artifacts/` directory.
 
+Native Spectrum NEXT `.BAS` execution was checked in `zx_go` v1.13.3 with the
+official System/Next 26.11a distribution (NextZXOS v2.10a). Both a common
+Spectrum BASIC program and a Next-specific `MOD` program loaded through the
+NextZXOS Browser, ran in NextBASIC, printed their expected output, and stopped
+at line 20. See [the Spectrum NEXT execution check](documentation/Spectrum-NEXT-emulator-check.md)
+for the tested samples and load/run procedure. This is emulator coverage, not
+verification on physical hardware.
+
 The Oric integration check builds a pinned, headless version of the
 [Phosphoric emulator](https://github.com/benedictemarty/Phosphoric), creates TAP
 files with `batoco.php` for both machine profiles, and checks the text screen
