@@ -38,11 +38,18 @@ accepted as `Spectrum 16K`) uses the same BASIC tokens and tape formats but
 rejects a program and preloaded variables over 9,013 bytes. This limit does
 not predict runtime variable or stack use.
 
+`NEXT` creates native NextBASIC `.BAS` files for NextZXOS, with the standard
+128-byte +3DOS header. The default output is `out.bas`; Next-specific keywords
+use the dedicated Spectrum NEXT token table.
+
 Examples:
 
 ```sh
 # Create a Spectrum TAP file
 php batoco.php input.bas -m SPECTRUM -n DEMO -o demo.tap
+
+# Create a native Spectrum NEXT BASIC file
+php batoco.php input.bas -m NEXT -o demo-next.bas
 
 # Create a Commodore 64 PRG file
 php batoco.php input.bas -m C64 -o demo.prg
@@ -212,8 +219,9 @@ php tests/run.php
 ```
 
 The checks generate files in a temporary directory and remove them afterward.
-They cover representative Spectrum, ZX81, and ZX80 outputs; Spectrum WAV
-output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4, and C128;
+They cover representative Spectrum, Spectrum NEXT, ZX81, and ZX80 outputs;
+Spectrum WAV output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4,
+and C128;
 MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
 model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV

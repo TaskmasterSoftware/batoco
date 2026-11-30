@@ -617,6 +617,112 @@ try {
     $check($result['status'] === 0, 'Spectrum conversion succeeds');
     $checkFileHash('spectrum.tap', 'f720f19b0606faa72bad693b5862f228458d89f7637c2b2da06bfb86616eae0d');
 
+    $nextBasicInput = $writeFixture('next-basic.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
+    $nextBasResult = $run(array($nextBasicInput, '-m', 'NEXT', '-o', 'next-basic-output.bas'), $work);
+    $nextBasPath = $work . DIRECTORY_SEPARATOR . 'next-basic-output.bas';
+    $nextBas = is_file($nextBasPath) ? file_get_contents($nextBasPath) : '';
+    $check(
+        $nextBasResult['status'] === 0
+            && strpos($nextBasResult['output'], 'Warning:') === false
+            && substr($nextBas, 0, 8) === 'PLUS3DOS',
+        'Spectrum NEXT writes native .BAS files without extension warnings'
+    );
+    $nextTotalLength = strlen($nextBas) >= 128 ? unpack('Vsize', substr($nextBas, 11, 4))['size'] : 0;
+    $nextDataLength = strlen($nextBas) >= 128 ? unpack('vsize', substr($nextBas, 16, 2))['size'] : 0;
+    $nextProgramLength = strlen($nextBas) >= 128 ? unpack('vsize', substr($nextBas, 20, 2))['size'] : 0;
+    $nextHeaderChecksum = strlen($nextBas) >= 128
+        && (array_sum(unpack('C*', substr($nextBas, 0, 127))) & 0xFF) === ord($nextBas[127]);
+    $check(
+        strlen($nextBas) >= 128
+            && $nextTotalLength === strlen($nextBas)
+            && $nextDataLength === strlen($nextBas) - 128
+            && $nextProgramLength === $nextDataLength
+            && $nextHeaderChecksum,
+        'Spectrum NEXT .BAS has consistent +3DOS lengths and checksum'
+    );
+    $nextProgram = substr($nextBas, 128);
+    $check(
+        strpos($nextProgram, chr(245)) !== false && strpos($nextProgram, chr(236)) !== false,
+        'Spectrum NEXT retains standard Spectrum PRINT and GOTO tokens'
+    );
+
+    $nextFeaturesInput = $writeFixture(
+        'next-features.bas',
+        "10 A=DPEEK(1000) MOD 4\n20 SPRITE 0\n"
+    );
+    $nextFeaturesResult = $run(
+        array($nextFeaturesInput, '-m', 'NEXT', '-o', 'next-features.bas'),
+        $work
+    );
+    $nextFeaturesPath = $work . DIRECTORY_SEPARATOR . 'next-features.bas';
+    $nextFeaturesFile = is_file($nextFeaturesPath) ? file_get_contents($nextFeaturesPath) : '';
+    $nextFeaturesProgram = substr($nextFeaturesFile, 128);
+    $check(
+        $nextFeaturesResult['status'] === 0
+            && strpos($nextFeaturesProgram, chr(138)) !== false
+            && strpos($nextFeaturesProgram, chr(139)) !== false
+            && strpos($nextFeaturesProgram, chr(158)) !== false,
+        'Spectrum NEXT uses its DPEEK, MOD, and SPRITE token values'
+    );
+
+    $nextOnErrorInput = $writeFixture(
+        'next-on-error.bas',
+        "10 ON ERROR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"
+    );
+    $nextOnErrorResult = $run(
+        array($nextOnErrorInput, '-m', 'NEXT', '-o', 'next-on-error.bas'),
+        $work
+    );
+    $nextOnErrorPath = $work . DIRECTORY_SEPARATOR . 'next-on-error.bas';
+    $nextOnErrorFile = is_file($nextOnErrorPath) ? file_get_contents($nextOnErrorPath) : '';
+    $check(
+        $nextOnErrorResult['status'] === 0
+            && strpos(substr($nextOnErrorFile, 128), "\x90\x8F\xEC") !== false,
+        'Spectrum NEXT writes ON and ERROR as separate BASIC tokens'
+    );
+
+    $nextVariablesInput = $writeFixture(
+        'next-variables.bas',
+        "#!basic-vars:A=1¦C$=\"OK\"\n10 PRINT A;C$\n"
+    );
+    $nextVariablesResult = $run(
+        array($nextVariablesInput, '-m', 'NEXT', '-o', 'next-variables.bas'),
+        $work
+    );
+    $nextVariablesPath = $work . DIRECTORY_SEPARATOR . 'next-variables.bas';
+    $nextVariablesFile = is_file($nextVariablesPath) ? file_get_contents($nextVariablesPath) : '';
+    $nextVariablesDataLength = strlen($nextVariablesFile) >= 128
+        ? unpack('vsize', substr($nextVariablesFile, 16, 2))['size']
+        : 0;
+    $nextVariablesProgramLength = strlen($nextVariablesFile) >= 128
+        ? unpack('vsize', substr($nextVariablesFile, 20, 2))['size']
+        : 0;
+    $nextExpectedVars = "\x61\x00\x00\x01\x00\x00\x43\x02\x00OK";
+    $check(
+        $nextVariablesResult['status'] === 0
+            && strpos($nextVariablesResult['output'], 'unfinished') === false
+            && $nextVariablesDataLength > $nextVariablesProgramLength
+            && substr($nextVariablesFile, -strlen($nextExpectedVars)) === $nextExpectedVars,
+        'Spectrum NEXT preloaded variables use the Spectrum variable layout and NEXT characters'
+    );
+
+    @unlink($work . DIRECTORY_SEPARATOR . 'out.bas');
+    $nextDefaultResult = $run(array($nextBasicInput, '-m', 'NEXT'), $work);
+    $check(
+        $nextDefaultResult['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'out.bas'),
+        'Spectrum NEXT defaults to out.bas'
+    );
+    $nextExtensionlessResult = $run(
+        array($nextBasicInput, '-m', 'NEXT', '-o', 'next-extensionless'),
+        $work
+    );
+    $check(
+        $nextExtensionlessResult['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'next-extensionless.BAS'),
+        'Spectrum NEXT adds .BAS to extensionless output names'
+    );
+
     $timexOnErrInput = $writeFixture(
         'timex-on-err.bas',
         "10 ON ERR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"

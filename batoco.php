@@ -456,6 +456,7 @@ define("DEFAULT_OUTPUT_CPC", "out.bas");
 define("DEFAULT_OUTPUT_MSX", "out.bas");
 define("DEFAULT_OUTPUT_ATARI", "out.bas");
 define("DEFAULT_OUTPUT_ATOM", "out.bin");
+define("DEFAULT_OUTPUT_NEXT", "out.bas");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 define("SPECTRUM16K_MAX_BASIC_BYTES", 0x8000 - 0x5CCB);
@@ -1392,8 +1393,6 @@ function varsZX80Array($spec, $key, $name, $isString, $value, $dimText, $where, 
 function buildVarsArea($specs, $aliases, $parseOptions, $sinclairBasic)
 {
     $sub = $parseOptions->subMachine;
-    if($parseOptions->machineType == "NEXT")
-        Warning("NEXT support is unfinished (it still uses the ZX81 character tables), so check the variables it creates.");
     $vars = array();
     $seen = array();
     foreach($specs as $spec)
@@ -2427,12 +2426,12 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
         case "NEXT" :
-            initZX81Arrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
+            initNextArrays($keywordArray, $characterArray, $controlCodeArray, $controlCodeValues);
             $parseOptions->subMachine = "SPECTRUM";
             $parseOptions->caseSensitive = true;
             $parseOptions->lineEnding = 0x0D;
             if($parseOptions->outputFilename == DEFAULT_OUTPUT)
-                $parseOptions->outputFilename = "Output";
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_NEXT;
             $parseOptions->outputFormat = "DOS";
             break;
 
@@ -2455,7 +2454,9 @@ function checkOutputFile(&$parseOptions)
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
                 break;
             case "PLUS3" :
+                break;
             case "NEXT" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
                 break;
             case "ZX81" :
             case "NF300" :
@@ -2574,7 +2575,7 @@ function checkOutputFile(&$parseOptions)
             case "BAS":
                 if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType)
                     && !isAtariMachine($parseOptions->machineType) && !isApple1Machine($parseOptions->machineType)
-                    && !isApple2Machine($parseOptions->machineType))
+                    && !isApple2Machine($parseOptions->machineType) && $parseOptions->machineType !== "NEXT")
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "CAS":
@@ -5209,8 +5210,8 @@ foreach ($basicLines as $CurrentLine)
                     $Ptr = $TempPtr;
                 }
             }
-            //If Timex or Spectrum Next check for ON ERR
-            if($parseOptions->machineType == "TIMEX"  or $parseOptions->machineType == "NEXT")
+            //Timex has a single ON ERR token; Spectrum NEXT tokenizes ON and ERROR separately.
+            if($parseOptions->machineType == "TIMEX")
             {
                 if(strcasecmp($TextBuffer,"ON") == 0)
                 {
@@ -5572,7 +5573,7 @@ Add ZX81 - ?DONE
 
 Add ZX80 - ?DONE
 
-Add NEXT
+Expand Spectrum NEXT BASIC feature coverage
 
 Future
 
