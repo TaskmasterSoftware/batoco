@@ -1760,6 +1760,8 @@ try {
             ."\x28\xD8\xD9\xDA\x29")
         .$apple2StringLine(60, "\xD3\x40\x2D\xB6\x06\x00\x3E\xB2\x02\x00\x72\x71"
             ."\x28\xCF\xCB\x29")
+        .$apple2StringLine(65, "\xD3\x40\x2D\xB1\x01\x00\x12\xB1\x01\x00"
+            ."\x3E\xB1\x01\x00\x12\xB1\x01\x00\x72\x71\x28\xCF\xCB\x29")
         .$apple2StringLine(70, "\x63\xD4\x40")
         .$apple2StringLine(75, "\x62\x22\xB1\x01\x00\x72")
         .$apple2StringLine(80, "\x62\xC1\x2A\xB1\x01\x00\x72")
@@ -1773,7 +1775,7 @@ try {
     $check(
         $apple2StringResult['status'] === 0
             && $apple2StringBas === pack('v', strlen($apple2StringProgram)).$apple2StringProgram,
-        'Apple II DIM, arrays, substring reads and writes, LEN, and ASC match exact token bytes'
+        'Apple II DIM, arrays, computed substring bounds, LEN, and ASC match exact token bytes'
     );
 
     require_once $root . DIRECTORY_SEPARATOR . 'apple2-dos33.php';
@@ -1826,6 +1828,14 @@ try {
         array($apple2UnsupportedSubstringInput, '-m', 'APPLE2', '-o', 'apple2-unsupported-substring-out.bas'),
         $work
     );
+    $apple2MalformedSubstringInput = $writeFixture(
+        'apple2-malformed-substring.bas',
+        "10 DIM A$(8)\n20 A$(1+,2)=\"X\"\n"
+    );
+    $apple2MalformedSubstring = $run(
+        array($apple2MalformedSubstringInput, '-m', 'APPLE2', '-o', 'apple2-malformed-substring-out.bas'),
+        $work
+    );
     $check(
         $apple2UnsupportedDim['status'] === 2
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-dim-out.bas')
@@ -1839,7 +1849,12 @@ try {
             && strpos($apple2UnsupportedSubstring['output'], 'string substrings need a start and length') !== false
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.bas')
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.wav')
-            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.dsk'),
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-unsupported-substring-out.dsk')
+            && $apple2MalformedSubstring['status'] === 2
+            && strpos($apple2MalformedSubstring['output'], 'incomplete numeric expression') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-malformed-substring-out.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-malformed-substring-out.wav')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-malformed-substring-out.dsk'),
         'Apple II rejects unsupported array and string syntax before creating outputs'
     );
 
