@@ -33,9 +33,11 @@ to 32767. Source lines are limited to 128 characters. It supports:
   maximum character length. Declare each array or string before using it.
 - String-variable assignments from literals, other string variables, substring
   reads, or concatenations using `+`; substring destinations also accept
-  `name$(start,length)=value`
+  `name$(start,length)=value`. These tokenized forms are not all compatible
+  with the native Integer BASIC ROM; see the execution check below.
 - String `PRINT`, plus numeric `LEN(string)` and `ASC(string)` expressions.
-  String substrings use Integer BASIC's zero-based `name$(start,length)` form.
+  Native Integer BASIC substring positions are one-based:
+  `name$(1,length)` selects the first characters.
 - Numeric `PRINT` statements
 - `IF` comparisons followed by `THEN` and a line number
 - `GOTO`, `GOSUB`, `RETURN`, `FOR`, `NEXT`, `END`, and `REM`
@@ -75,14 +77,43 @@ starts in Applesoft BASIC, so an Integer BASIC interpreter must be available
 separately before running a type-I file. Model selection controls the selected
 BASIC and file formats, not the installed ROM contents.
 
+## Runtime execution check
+
+The source fixture `tests/fixtures/apple2-strings.bas` was entered and run in
+`izapplebasic` version `v0.0.0-20260812160757-426efd04270a` with
+`-language integer -r`. This emulator runs the Apple II Integer BASIC ROM on
+an emulated 6502; its embedded ROMs mean no external ROM files were needed.
+
+The fixture did **not** produce its intended results:
+
+- Its intended visible results are `HI!`, `1`, `7`, `3`, and `200` (the
+  Apple II character code for `H`).
+- `T$=S$(0,2)+"!"` and the two `S$(start,length)=value` lines were rejected
+  with `SYNTAX ERR`.
+- The run printed a blank line for the still-empty `T$`, then `1`, `7`, and
+  `0` for `LEN(T$)`, before stopping at line 100 with `STRING ERR` on the
+  zero-based `S$(0,1)` expression.
+- Isolated valid operations printed `7` for `A(1)`, `8` for `LEN(S$)` when
+  `S$` held `HI THERE`, and `200` for `ASC(S$)` (`H` is stored with its
+  Apple II high bit set). A one-based substring read such as `A$(1,4)` returned
+  the first four characters.
+
+Thus the existing token-byte tests do not establish that the emitted string
+program runs on native Integer BASIC. The fixture's concatenation,
+substring-destination assignments, and zero-based substring positions need to
+be reconciled with the ROM before its intended output can be claimed.
+
 ## Reference assets and verification scope
 
 The uploaded DOS 3.3 sample disk is used as a filesystem-layout reference. Its
 cataloged BASIC programs are Applesoft type A and are not used as Integer BASIC
 fixtures. The uploaded 2 KB ROM is only an F000 segment, not a complete
-Integer BASIC ROM set or a full Apple II ROM image. The current checks validate
-token records, cassette waveform decoding, and DOS 3.3 disk structures; they
-do not claim execution in an Apple II emulator.
+Integer BASIC ROM set or a full Apple II ROM image. MAME verification would
+require the complete Apple II ROM set; booting a DOS disk would also require
+the Disk II controller ROM. The current project checks validate token
+records, cassette waveform decoding, and DOS 3.3 disk structures. The
+`izapplebasic` run above is an execution attempt and records the incompatibility
+found; it is not a passing execution check for the fixture.
 
 Format references:
 
