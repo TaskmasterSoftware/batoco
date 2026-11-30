@@ -1076,6 +1076,131 @@ try {
         'SAM clearly rejects unsupported WAV output before creating files'
     );
 
+    $trs80Input = $writeFixture(
+        'trs80-sample.bas',
+        "10 PRINT \"HI\": GOTO 20\n20 DATA \"PRINT: IF\",2: REM PRINT \"QUOTE\"\n30 A=A+1\n"
+    );
+    $trs80Result = $run(
+        array($trs80Input, '-m', 'TRS80', '-n', 'Z', '-w', '-wr', '22050', '-o', 'trs80-output.cas'),
+        $work
+    );
+    $trs80BasPath = $work . DIRECTORY_SEPARATOR . 'trs80-output.bas';
+    $trs80CasPath = $work . DIRECTORY_SEPARATOR . 'trs80-output.cas';
+    $trs80WavPath = $work . DIRECTORY_SEPARATOR . 'trs80-output.wav';
+    $trs80Bas = is_file($trs80BasPath) ? file_get_contents($trs80BasPath) : '';
+    $trs80Cas = is_file($trs80CasPath) ? file_get_contents($trs80CasPath) : '';
+    $trs80Wav = is_file($trs80WavPath) ? file_get_contents($trs80WavPath) : '';
+    $check(
+        $trs80Result['status'] === 0 && $trs80Bas !== '' && $trs80Cas !== '' && $trs80Wav !== ''
+            && strpos($trs80Result['output'], 'Warning:') === false,
+        'TRS-80 Model I creates ASCII BAS, CAS, and WAV outputs'
+    );
+    $check(
+        $trs80Bas === "10 PRINT \"HI\": GOTO 20\r\n20 DATA \"PRINT: IF\",2: REM PRINT \"QUOTE\"\r\n30 A=A+1\r\n",
+        'TRS-80 BAS preserves an editable ASCII listing with CRLF lines'
+    );
+    $trs80ProgramOffset = 261;
+    $trs80FirstText = chr(178).' "HI": '.chr(141).' 20';
+    $trs80FirstRecordLength = 4 + strlen($trs80FirstText) + 1;
+    $trs80FirstPointer = strlen($trs80Cas) >= $trs80ProgramOffset + 4
+        ? unpack('vaddress', substr($trs80Cas, $trs80ProgramOffset, 2))['address']
+        : 0;
+    $trs80SecondOffset = $trs80ProgramOffset + $trs80FirstRecordLength;
+    $trs80SecondText = chr(136).' "PRINT: IF",2: '.chr(147).' PRINT '.chr(251).'QUOTE'.chr(251);
+    $trs80SecondRecordLength = 4 + strlen($trs80SecondText) + 1;
+    $trs80ThirdOffset = $trs80SecondOffset + $trs80SecondRecordLength;
+    $trs80ThirdText = 'A'.chr(213).'A'.chr(205).'1';
+    $trs80EndOffset = $trs80ThirdOffset + 4 + strlen($trs80ThirdText) + 1;
+    $trs80EndAddress = 0x4309 + ($trs80EndOffset - $trs80ProgramOffset);
+    $check(
+        substr($trs80Cas, 0, 256) === str_repeat("\0", 256)
+            && substr($trs80Cas, 256, 5) === "\xA5\xD3\xD3\xD3Z"
+            && $trs80FirstPointer === 0x4309 + $trs80FirstRecordLength
+            && substr($trs80Cas, $trs80ProgramOffset + 2, 2) === pack('v', 10)
+            && substr($trs80Cas, $trs80ProgramOffset + 4, strlen($trs80FirstText) + 1) === $trs80FirstText."\0"
+            && substr($trs80Cas, $trs80SecondOffset + 2, 2) === pack('v', 20)
+            && substr($trs80Cas, $trs80SecondOffset + 4, strlen($trs80SecondText) + 1) === $trs80SecondText."\0"
+            && substr($trs80Cas, $trs80ThirdOffset, 2) === pack('v', $trs80EndAddress)
+            && substr($trs80Cas, $trs80ThirdOffset + 4, strlen($trs80ThirdText) + 1) === $trs80ThirdText."\0"
+            && substr($trs80Cas, $trs80EndOffset, 2) === "\0\0",
+        'TRS-80 CAS has the leader, sync, name, linked token lines, and EOF marker'
+    );
+    $trs80WavDataLength = strlen($trs80Wav) >= 44
+        ? unpack('Vlength', substr($trs80Wav, 40, 4))['length']
+        : 0;
+    $trs80ExpectedSamples = (int)round(
+        (2000000 + strlen($trs80Cas) * 8 * 2000 + 1000) * 22050 / 1000000
+    );
+    $trs80FirstAudioSample = 44 + 22050;
+    $check(
+        substr($trs80Wav, 0, 4) === 'RIFF' && substr($trs80Wav, 8, 8) === "WAVEfmt "
+            && unpack('Vrate', substr($trs80Wav, 24, 4))['rate'] === 22050
+            && $trs80WavDataLength === $trs80ExpectedSamples
+            && ord($trs80Wav[$trs80FirstAudioSample]) === 0xFF
+            && ord($trs80Wav[$trs80FirstAudioSample + 3]) === 0x00
+            && ord($trs80Wav[$trs80FirstAudioSample + 6]) === 0x80,
+        'TRS-80 WAV uses 500-baud pulses, correct PCM timing, and the requested rate'
+    );
+
+    $trs80Alias = $run(
+        array($trs80Input, '-m', 'TRS-80 Model I', '-o', 'trs80-alias'),
+        $work
+    );
+    $check(
+        $trs80Alias['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'trs80-alias.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'trs80-alias.cas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'trs80-alias.wav'),
+        'TRS-80 Model I alias and extensionless output create all formats'
+    );
+
+    $trs80BadName = $run(
+        array($trs80Input, '-m', 'TRS80', '-n', 'LONG', '-o', 'trs80-bad-name.cas'),
+        $work
+    );
+    $check(
+        $trs80BadName['status'] === 2
+            && strpos($trs80BadName['output'], 'one printable ASCII character') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-bad-name.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-bad-name.cas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-bad-name.wav'),
+        'TRS-80 rejects cassette names longer than one character before writing'
+    );
+
+    $trs80LargeLines = array();
+    for($lineIndex = 1; $lineIndex <= 70; $lineIndex++)
+        $trs80LargeLines[] = ($lineIndex * 10).' REM '.str_repeat('X', 240);
+    $trs80LargeInput = $writeFixture(
+        'trs80-too-large-source.bas',
+        implode("\n", $trs80LargeLines)."\n"
+    );
+    $trs80TooLarge = $run(
+        array($trs80LargeInput, '-m', 'TRS80', '-o', 'trs80-too-large.cas'),
+        $work
+    );
+    $check(
+        $trs80TooLarge['status'] === 2
+            && strpos($trs80TooLarge['output'], 'exceeds the Model I Level II 16 KB memory area') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-too-large.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-too-large.cas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'trs80-too-large.wav'),
+        'TRS-80 rejects programs beyond the Model I BASIC memory area'
+    );
+
+    $trs80ZeroLineInput = $writeFixture('trs80-zero-line-source.bas', "0 END\n");
+    $trs80ZeroLine = $run(
+        array($trs80ZeroLineInput, '-m', 'TRS80', '-o', 'trs80-zero-line.cas'),
+        $work
+    );
+    $trs80ZeroLineCas = is_file($work . DIRECTORY_SEPARATOR . 'trs80-zero-line.cas')
+        ? file_get_contents($work . DIRECTORY_SEPARATOR . 'trs80-zero-line.cas')
+        : '';
+    $check(
+        $trs80ZeroLine['status'] === 0
+            && substr($trs80ZeroLineCas, 263, 2) === pack('v', 0),
+        'TRS-80 accepts valid BASIC line number zero'
+    );
+
     $timexOnErrInput = $writeFixture(
         'timex-on-err.bas',
         "10 ON ERR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"
@@ -3134,7 +3259,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-prodos.php', $work . DIRECTORY_SEPARATOR . 'apple2-prodos.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'sam-basic.php', $work . DIRECTORY_SEPARATOR . 'sam-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'sam-basic.php', $work . DIRECTORY_SEPARATOR . 'sam-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'trs80-basic.php', $work . DIRECTORY_SEPARATOR . 'trs80-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -3375,6 +3501,20 @@ try {
         is_file($work . DIRECTORY_SEPARATOR . 'web-sam.tap')
             && filesize($work . DIRECTORY_SEPARATOR . 'web-sam.dsk') === 819200,
         'web mode writes SAM cassette and SAMDOS data disk images'
+    );
+    $response = $httpGet('input=sample.bas&m=TRS80&n=Z&o=web-trs80.cas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-trs80.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-trs80.cas') !== false
+            && strpos($response['body'], 'OK: wrote web-trs80.wav') !== false,
+        'web mode reports all three TRS-80 output files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-trs80.bas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-trs80.cas')
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-trs80.wav'),
+        'web mode writes editable, tokenized, and audio TRS-80 outputs'
     );
     $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
     $check(

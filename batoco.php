@@ -173,15 +173,15 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
+    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum/BBC/Atom/SAM tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
+    echo "        -n      set Spectrum/BBC/Atom/SAM/TRS-80 tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -t      NEXT only: output a standard Spectrum .TAP cassette image (default is .BAS).\n";
     echo "        -z      output TZX file (only supported for Spectrum, including SPECTRUM16K, and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc and IIgs; NEXT is not verified).\n";
+    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc and IIgs; TRS-80 always creates WAV; NEXT is not verified).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
@@ -451,6 +451,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."apple2-dos33.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-prodos.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-applesoft.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."sam-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."trs80-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -463,6 +464,7 @@ define("DEFAULT_OUTPUT_MSX", "out.bas");
 define("DEFAULT_OUTPUT_ATARI", "out.bas");
 define("DEFAULT_OUTPUT_ATOM", "out.bin");
 define("DEFAULT_OUTPUT_NEXT", "out.bas");
+define("DEFAULT_OUTPUT_TRS80", "out.cas");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 define("SPECTRUM16K_MAX_BASIC_BYTES", 0x8000 - 0x5CCB);
@@ -495,6 +497,11 @@ function normalizeMachineType($machineType)
         "SAMCOUPE" => "SAM",
         "SAMCOUPé" => "SAM",
         "SAMCOUPÉ" => "SAM",
+        "TRS80" => "TRS80",
+        "TRS80M1" => "TRS80",
+        "TRS80MODELI" => "TRS80",
+        "TRS80MODEL1" => "TRS80",
+        "TRS80LEVELII" => "TRS80",
         "VIC20" => "VIC20",
         "PLUS4" => "PLUS4",
         "COMMODORE64" => "C64",
@@ -2465,8 +2472,17 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->outputFormat = "SAM";
             break;
 
+        case "TRS80" :
+            $parseOptions->subMachine = "TRS80";
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "TRS80";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_TRS80;
+            break;
+
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
         }
 }
 
@@ -2490,6 +2506,9 @@ function checkOutputFile(&$parseOptions)
                 break;
             case "SAM" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
+                break;
+            case "TRS80" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".CAS";
                 break;
             case "ZX81" :
             case "NF300" :
@@ -2613,15 +2632,18 @@ function checkOutputFile(&$parseOptions)
             case "BAS":
                 if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType)
                     && !isAtariMachine($parseOptions->machineType) && !isApple1Machine($parseOptions->machineType)
-                    && !isApple2Machine($parseOptions->machineType) && $parseOptions->machineType !== "NEXT")
+                    && !isApple2Machine($parseOptions->machineType) && $parseOptions->machineType !== "NEXT"
+                    && !isTrs80Machine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "CAS":
-                if(!isMsxMachine($parseOptions->machineType) && !isAtariMachine($parseOptions->machineType))
+                if(!isMsxMachine($parseOptions->machineType) && !isAtariMachine($parseOptions->machineType)
+                    && !isTrs80Machine($parseOptions->machineType))
                     Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use an MSX or Atari profile for a CAS cassette image.");
                 break;
             case "WAV":
-                if(!$parseOptions->outputWav && !isApple1Machine($parseOptions->machineType) && !isApple2Machine($parseOptions->machineType))
+                if(!$parseOptions->outputWav && !isApple1Machine($parseOptions->machineType)
+                    && !isApple2Machine($parseOptions->machineType) && !isTrs80Machine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -w to make a WAV recording.");
                 break;
             case "O":
@@ -4187,6 +4209,7 @@ if($parseOptions->outputWav)
         case "O80":
         case "APPLE1":
         case "APPLE2":
+        case "TRS80":
             break;
         case "SAM":
             Error("SAM BASIC WAV output is not available yet; use the generated SAM .TAP cassette image.");
@@ -4792,6 +4815,13 @@ if(isCpcMachine($parseOptions->machineType))
 if(isSamMachine($parseOptions->machineType))
 {
     writeSamOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isTrs80Machine($parseOptions->machineType))
+{
+    writeTrs80Outputs($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);

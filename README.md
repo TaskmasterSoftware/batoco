@@ -4,8 +4,8 @@
 inspired by `zmakebas` and supports multiple Sinclair-family formats, several
 Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Apple I Woz
 BASIC's documented subset, Apple II Integer BASIC and Applesoft BASIC, Amstrad CPC Locomotive BASIC,
-MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and Oric Extended BASIC
-1.0/1.1, and SAM Coupé BASIC.
+MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, Oric Extended BASIC
+1.0/1.1, SAM Coupé BASIC, and TRS-80 Model I Level II BASIC.
 
 ## Requirements
 
@@ -19,7 +19,7 @@ php batoco.php input.bas [options]
 
 The input file comes first. Use `-m` to select a machine:
 
-`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `SAM`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
+`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `SAM`, `TRS80`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
@@ -28,10 +28,10 @@ The input file comes first. Use `-m` to select a machine:
 `APPLE2PLUS`, `APPLE2E`, `APPLE2C`, or `APPLE2GS`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
-`Acorn Electron`, `Apple I`, `Apple-1`, `Apple II`, `Apple II Plus`,
+`Acorn Electron`, `Apple I`, `Apple-1`, `Apple II`, `Apple II Plus`, `TRS-80`,
 `Apple IIe`, `Apple IIc`, `Apple IIgs`, `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC
 model numbers `464`, `664`,
-and `6128` are also accepted.
+and `6128` are also accepted. `TRS-80 Model I` is accepted as a machine alias.
 
 `SPECTRUM` keeps the existing 48K-compatible profile. `SPECTRUM16K` (also
 accepted as `Spectrum 16K`) uses the same BASIC tokens and tape formats but
@@ -59,6 +59,14 @@ The token table and file structures follow the
 [SAM Coupé technical manual](https://github.com/stefandrissen/sam-coupe-technical-manual)
 and the [MGT filesystem reference](https://sinclair.wiki.zxnet.co.uk/wiki/MGT_filesystem).
 
+`TRS80` (also `TRS-80 Model I`) targets Model I Level II BASIC. It always
+creates an editable ASCII `.bas` listing, a tokenized `.cas` tape image, and a
+500-baud `.wav` recording; `-n` sets the one-character cassette name (default
+`A`). The WAV uses the Model I pulse encoding and includes a short sync-to-data
+pause. The cassette program starts at the Level II text-memory address `$4309`.
+The profile does not create disk images or emulate other TRS-80 models yet.
+See [TRS-80 output and format notes](documentation/TRS-80-support.md).
+
 Examples:
 
 ```sh
@@ -73,6 +81,9 @@ php batoco.php input.bas -m NEXT -t -n DEMO -o demo-next.tap
 
 # Create SAM Coupé tape and SAMDOS disk files
 php batoco.php input.bas -m SAM -o demo.tap
+
+# Create TRS-80 Model I Level II BASIC tape and audio
+php batoco.php input.bas -m TRS80 -n D -o demo.cas
 
 # Create a Commodore 64 PRG file
 php batoco.php input.bas -m C64 -o demo.prg
@@ -250,6 +261,7 @@ The checks generate files in a temporary directory and remove them afterward.
 They cover representative Spectrum and Spectrum NEXT `.BAS` and `.TAP` outputs,
 ZX81 and ZX80 outputs; Spectrum WAV output; tokenized PRG output for C64, VIC-20,
 PET, CBM, Plus/4, and C128; SAM Coupé tape and SAMDOS disk images;
+TRS-80 Model I Level II ASCII listings, tokenized CAS layout, and 500-baud WAV timing;
 MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
 model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
