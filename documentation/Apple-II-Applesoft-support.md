@@ -15,6 +15,13 @@ The output set is:
 - `.DSK`: a raw 143,360-byte DOS 3.3 image with one Applesoft type-A file. It
   is a data disk, not a bootable DOS disk. The type-A file starts with its
   two-byte little-endian program length, followed by the tokenized program.
+- `.PO` on Apple IIgs: a raw 143,360-byte ProDOS-order volume containing one
+  Applesoft BASIC file. Select it by using a `.po` output name, for example
+  `-m APPLE2GS -o my-program.po`. This creates `my-program.bas` and
+  `my-program.po` instead of the default DOS 3.3 `.dsk`. The ProDOS catalog
+  entry uses file type `$FC` and load address `$0801`; the file data is exactly
+  the same tokenized Applesoft program as `.BAS`, without a DOS 3.3 length
+  prefix. The volume is a data disk, not a bootable ProDOS system disk.
 - `.WAV`: Apple II cassette audio on Apple II Plus and IIe. The first cassette
   record contains the two-byte program length and a zero lock flag; the second
   contains the Applesoft program. Apple IIc and Apple IIgs do not have a
@@ -23,9 +30,12 @@ The output set is:
 For II Plus and IIe, use the generated cassette WAV through the standard Apple
 II cassette input. On Apple IIc and IIgs, load the DOS 3.3 data disk after
 booting from a separate DOS 3.3 system disk and using a compatible 5.25-inch
-drive. The generated disk does not include DOS system tracks. The IIgs can
-run Apple II software and use 5.25-inch DOS 3.3 media; this profile does not
-generate ProDOS disks.
+drive. The generated disk does not include DOS system tracks. For ProDOS,
+boot from a separate ProDOS system disk, then mount the generated `.PO` data
+volume and load the cataloged BASIC file by name. ProDOS output is currently
+available only with the Apple IIgs Applesoft profile. Classic ProDOS filenames
+are uppercased, limited to 15 characters, and characters other than letters,
+digits, and periods become periods.
 
 ## Supported source
 
@@ -66,6 +76,14 @@ emulation. The Apple DOS 3.3 volume 32 boot disk was in drive 1 and the
 generated `APPLE2C-SMOKE.dsk` was in drive 2. `CATALOG,D2` listed
 `APPLE2C-SMOKE` as type `A` with two sectors; `LOAD APPLE2C-SMOKE,D2`
 followed by `RUN` visibly displayed `DOS 3.3 IIc OK`.
+
+The ProDOS path was tested in MAME 0.277's `apple2gs` profile with a ProDOS
+2.4.3 boot disk in drive 1 and the generated `.PO` disk in drive 2.
+`CATALOG,D2` listed `PTEST` as an Applesoft BASIC file. In BASIC.SYSTEM,
+`LOAD /BATOCOPRODOS/PTEST` followed by `RUN` displayed `PRODOS IIgs OK`.
+MAME warns that the supplied Mega II character ROM is a bad dump with a
+checksum mismatch; the IIgs nevertheless booted ProDOS, listed the file,
+loaded it, and ran it.
 
 Tests also check exact line pointers and tokens, decode the supported-model
 WAV records, and reconstruct DOS 3.3 type-A files including their length

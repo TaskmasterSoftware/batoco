@@ -444,6 +444,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."acorn-atom-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple1-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-dos33.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."apple2-prodos.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-applesoft.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
@@ -2550,6 +2551,10 @@ function checkOutputFile(&$parseOptions)
             case "DSK":
                 if(!isApple2Machine($parseOptions->machineType) && (!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk))
                     Warning("Use -dsk with a CPC machine to make a DSK disk image.");
+                break;
+            case "PO":
+                if($parseOptions->machineType !== "APPLE2GS")
+                    Warning("ProDOS-order disk images are only supported for the Apple IIgs Applesoft profile.");
                 break;
             case "CDT":
                 if(!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputCdt)
@@ -4683,6 +4688,9 @@ if(isApple1Machine($parseOptions->machineType))
 }
 if(isApple2Machine($parseOptions->machineType))
 {
+    $apple2ProDosOutput = strtoupper(pathinfo($parseOptions->outputFilename, PATHINFO_EXTENSION)) === "PO";
+    if($apple2ProDosOutput && $parseOptions->machineType !== "APPLE2GS")
+        Error("ProDOS disk output is available only for the Apple IIgs Applesoft profile; use -m APPLE2GS.");
     if($parseOptions->outputRawFileMode || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode
         || $parseOptions->outputD64 || $parseOptions->outputCdt)
         Error("Apple II profiles create tokenized .BAS and DOS 3.3 data .DSK outputs; select a cassette-capable model for WAV.");
@@ -4695,8 +4703,10 @@ if(isApple2Machine($parseOptions->machineType))
         if(!isApple2CassetteMachine($parseOptions->machineType)
             && ($parseOptions->outputWav || strtoupper(pathinfo($parseOptions->outputFilename, PATHINFO_EXTENSION)) === "WAV"))
             Error("This Apple II model has no built-in cassette port, so Applesoft WAV output is unavailable.");
-        writeApple2ApplesoftOutputs($basicLines, $parseOptions);
+        writeApple2ApplesoftOutputs($basicLines, $parseOptions, $apple2ProDosOutput);
     }
+    elseif($apple2ProDosOutput)
+        Error("ProDOS disk output requires an Applesoft BASIC model profile.");
     else
         writeApple2Outputs($basicLines, $parseOptions);
     if(WEB_MODE)

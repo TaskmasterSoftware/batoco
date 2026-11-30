@@ -1900,6 +1900,7 @@ try {
     );
 
     require_once $root . DIRECTORY_SEPARATOR . 'apple2-dos33.php';
+    require_once $root . DIRECTORY_SEPARATOR . 'apple2-prodos.php';
     $apple2ChainFile = str_repeat('C', 122 * 256 + 1);
     $apple2ChainDisk = apple2Dos33BuildDisk($apple2ChainFile, 'CHAIN.BAS');
     $apple2ChainFileInfo = $apple2ReadDiskFile($apple2ChainDisk);
@@ -2252,6 +2253,139 @@ try {
             ) === $apple2ApplesoftDiskPayload
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs.wav'),
         'Apple IIgs creates the shared Applesoft memory file and DOS 3.3 disk without cassette WAV'
+    );
+    $apple2ProDosInput = $writeFixture(
+        'apple2-prodos-smoke.bas',
+        "10 PRINT \"PRODOS OK\"\n20 END\n"
+    );
+    $apple2ProDosResult = $run(
+        array($apple2ProDosInput, '-m', 'APPLE2GS', '-o', 'apple2-prodos-smoke.po'),
+        $work
+    );
+    $apple2ProDosBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-prodos-smoke.bas';
+    $apple2ProDosPath = $work . DIRECTORY_SEPARATOR . 'apple2-prodos-smoke.po';
+    $apple2ProDosProgram = is_file($apple2ProDosBasPath)
+        ? file_get_contents($apple2ProDosBasPath)
+        : '';
+    $apple2ProDosDisk = is_file($apple2ProDosPath)
+        ? file_get_contents($apple2ProDosPath)
+        : '';
+    $apple2ReadProDosFile = function ($disk) {
+        if (strlen($disk) !== 280 * 512) {
+            return false;
+        }
+        $readBlock = function ($number) use ($disk) {
+            if ($number < 0 || $number >= 280) {
+                return false;
+            }
+            return substr($disk, $number * 512, 512);
+        };
+        $volume = $readBlock(2);
+        $header = substr($volume, 4, 39);
+        if ((ord($header[0]) >> 4) !== 0x0F
+            || ord($header[31]) !== 0x27
+            || ord($header[32]) !== 13
+            || unpack('v', substr($header, 33, 2))[1] !== 1
+            || unpack('v', substr($header, 35, 2))[1] !== 6
+            || unpack('v', substr($header, 37, 2))[1] !== 280) {
+            return false;
+        }
+        $entry = substr($volume, 4 + 39, 39);
+        $storageType = ord($entry[0]) >> 4;
+        $nameLength = ord($entry[0]) & 0x0F;
+        $name = substr($entry, 1, $nameLength);
+        $keyBlock = unpack('v', substr($entry, 17, 2))[1];
+        $blocksUsed = unpack('v', substr($entry, 19, 2))[1];
+        $eofBytes = substr($entry, 21, 3);
+        $eof = ord($eofBytes[0]) | (ord($eofBytes[1]) << 8) | (ord($eofBytes[2]) << 16);
+        $data = '';
+        if ($storageType === 1) {
+            $data = substr($readBlock($keyBlock), 0, $eof);
+        } elseif ($storageType === 2) {
+            $index = $readBlock($keyBlock);
+            for ($dataIndex = 0; $dataIndex < (int)ceil($eof / 512); $dataIndex++) {
+                $dataBlock = ord($index[$dataIndex]) | (ord($index[256 + $dataIndex]) << 8);
+                $data .= $readBlock($dataBlock);
+            }
+            $data = substr($data, 0, $eof);
+        } else {
+            return false;
+        }
+        return array(
+            'name' => $name,
+            'storageType' => $storageType,
+            'fileType' => ord($entry[16]),
+            'keyBlock' => $keyBlock,
+            'blocksUsed' => $blocksUsed,
+            'eof' => $eof,
+            'auxType' => unpack('v', substr($entry, 31, 2))[1],
+            'data' => $data,
+            'bitmap' => $readBlock(6)
+        );
+    };
+    $apple2ProDosFile = $apple2ReadProDosFile($apple2ProDosDisk);
+    $apple2ProDosFreeBitmap = is_array($apple2ProDosFile)
+        ? $apple2ProDosFile['bitmap']
+        : '';
+    $check(
+        $apple2ProDosResult['status'] === 0
+            && is_array($apple2ProDosFile)
+            && $apple2ProDosFile['name'] === 'APPLE2.PRODOS.S'
+            && $apple2ProDosFile['storageType'] === 1
+            && $apple2ProDosFile['fileType'] === 0xFC
+            && $apple2ProDosFile['auxType'] === 0x0801
+            && $apple2ProDosFile['eof'] === strlen($apple2ProDosProgram)
+            && $apple2ProDosFile['blocksUsed'] === 1
+            && $apple2ProDosFile['data'] === $apple2ProDosProgram
+            && $apple2ProDosFreeBitmap !== ''
+            && (ord($apple2ProDosFreeBitmap[0]) & 0xFF) === 0
+            && strlen($apple2ProDosDisk) === 280 * 512
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-prodos-smoke.dsk'),
+        'Apple IIgs ProDOS output has a valid catalog and exact shared Applesoft token bytes'
+    );
+    $apple2ProDosMultiInput = $writeFixture(
+        'apple2-prodos-multiblock.bas',
+        "10 PRINT \"PRODOS MULTI OK\"\n"
+            ."20 REM ".str_repeat('A', 120)."\n"
+            ."30 REM ".str_repeat('B', 120)."\n"
+            ."40 REM ".str_repeat('C', 120)."\n"
+            ."50 REM ".str_repeat('D', 120)."\n"
+            ."60 END\n"
+    );
+    $apple2ProDosMultiResult = $run(
+        array($apple2ProDosMultiInput, '-m', 'APPLE2GS', '-o', 'apple2-prodos-multiblock.po'),
+        $work
+    );
+    $apple2ProDosMultiBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-prodos-multiblock.bas';
+    $apple2ProDosMultiDiskPath = $work . DIRECTORY_SEPARATOR . 'apple2-prodos-multiblock.po';
+    $apple2ProDosMultiProgram = is_file($apple2ProDosMultiBasPath)
+        ? file_get_contents($apple2ProDosMultiBasPath)
+        : '';
+    $apple2ProDosMultiDisk = is_file($apple2ProDosMultiDiskPath)
+        ? file_get_contents($apple2ProDosMultiDiskPath)
+        : '';
+    $apple2ProDosMultiFile = $apple2ReadProDosFile($apple2ProDosMultiDisk);
+    $check(
+        $apple2ProDosMultiResult['status'] === 0
+            && strlen($apple2ProDosMultiProgram) > 512
+            && is_array($apple2ProDosMultiFile)
+            && $apple2ProDosMultiFile['name'] === 'APPLE2.PRODOS.M'
+            && $apple2ProDosMultiFile['storageType'] === 2
+            && $apple2ProDosMultiFile['blocksUsed'] === (int)ceil(strlen($apple2ProDosMultiProgram) / 512) + 1
+            && $apple2ProDosMultiFile['eof'] === strlen($apple2ProDosMultiProgram)
+            && $apple2ProDosMultiFile['data'] === $apple2ProDosMultiProgram,
+        'Apple IIgs ProDOS sapling files reconstruct across multiple blocks'
+    );
+    $apple2ProDosUnsupported = $run(
+        array($apple2ApplesoftInput, '-m', 'APPLE2E', '-o', 'apple2-prodos-unsupported.po'),
+        $work
+    );
+    $check(
+        $apple2ProDosUnsupported['status'] === 2
+            && strpos($apple2ProDosUnsupported['output'], 'available only for the Apple IIgs') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-prodos-unsupported.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-prodos-unsupported.po'),
+        'ProDOS disk selection is limited to the Apple IIgs profile'
     );
     $apple2ApplesoftIIgsCanonical = $run(
         array($apple2ApplesoftInput, '-m', 'APPLE2GS', '-o', 'apple2-applesoft-iigs-canonical.bas'),
@@ -2645,6 +2779,7 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'apple1-basic.php', $work . DIRECTORY_SEPARATOR . 'apple1-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-basic.php', $work . DIRECTORY_SEPARATOR . 'apple2-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-prodos.php', $work . DIRECTORY_SEPARATOR . 'apple2-prodos.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
@@ -2754,6 +2889,15 @@ try {
             && !is_file($work . DIRECTORY_SEPARATOR . 'web-apple2gs.wav')
             && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2gs.dsk') === 35 * 16 * 256,
         'web mode writes Apple IIgs Applesoft and DOS 3.3 disk outputs only'
+    );
+    $response = $httpGet('input=sample.bas&m=APPLE2GS&o=web-apple2gs.po');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-apple2gs.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2gs.po') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2gs.dsk') === false
+            && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2gs.po') === 280 * 512,
+        'web mode selects ProDOS output for Apple IIgs from the .po extension'
     );
     $response = $httpGet('input=sample.bas&m=APPLE1&ap=UNKNOWN&o=web-apple-unknown.bas');
     $check(

@@ -142,9 +142,11 @@ syntax rather than emitting an unverified tape. See
 `APPLE2` writes Integer BASIC. `APPLE2PLUS`, `APPLE2E`, `APPLE2C`, and
 `APPLE2GS` write Applesoft BASIC. Apple II Plus and IIe outputs include a
 cassette `.wav`; IIc and IIgs do not have built-in cassette inputs, so their
-outputs are `.bas` and `.dsk` only. Apple II `.dsk` files are non-bootable DOS
-3.3 data disks; boot DOS 3.3 from another disk first. Each dialect currently
-supports a documented subset.
+default outputs are `.bas` and `.dsk`. Apple II `.dsk` files are non-bootable
+DOS 3.3 data disks; boot DOS 3.3 from another disk first. For Apple IIgs, use
+an output name ending in `.po` to create a ProDOS-order data disk instead
+(for example `-m APPLE2GS -o program.po`); boot ProDOS from another disk first.
+Each dialect currently supports a documented subset.
 See the [Integer BASIC notes](documentation/Apple-II-support.md) and
 [Applesoft notes](documentation/Apple-II-Applesoft-support.md).
 

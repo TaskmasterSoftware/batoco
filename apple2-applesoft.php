@@ -287,23 +287,29 @@ function apple2ApplesoftWriteCassetteWav($filename, $program, $parseOptions)
     wavClose($wave, true);
 }
 
-function writeApple2ApplesoftOutputs($basicLines, $parseOptions)
+function writeApple2ApplesoftOutputs($basicLines, $parseOptions, $proDosOutput = false)
 {
     $encoded = apple2ApplesoftEncodeProgram($basicLines);
     $base = apple2OutputBase($parseOptions->outputFilename);
     $files = array("bas"=>$base.".bas");
     if(isApple2CassetteMachine($parseOptions->machineType))
         $files["wav"] = $base.".wav";
-    $files["dsk"] = $base.".dsk";
-    $diskFile = pack('v', strlen($encoded["file"])).$encoded["file"];
-    $disk = apple2Dos33BuildDisk($diskFile, $files["bas"], 0x02);
+    $files[$proDosOutput ? "po" : "dsk"] = $base.($proDosOutput ? ".po" : ".dsk");
+    if($proDosOutput)
+        $disk = apple2ProDosBuildDisk($encoded["program"], $files["bas"]);
+    else
+    {
+        $diskFile = pack('v', strlen($encoded["file"])).$encoded["file"];
+        $disk = apple2Dos33BuildDisk($diskFile, $files["bas"], 0x02);
+    }
 
     if(@file_put_contents($files["bas"], $encoded["file"]) === false)
         Error("Unable to write Apple II Applesoft BASIC file ".$files["bas"].".");
     if(isset($files["wav"]))
         apple2ApplesoftWriteCassetteWav($files["wav"], $encoded["program"], $parseOptions);
-    if(@file_put_contents($files["dsk"], $disk) === false)
-        Error("Unable to write Apple II DOS 3.3 disk image ".$files["dsk"].".");
+    $diskPath = $files[$proDosOutput ? "po" : "dsk"];
+    if(@file_put_contents($diskPath, $disk) === false)
+        Error("Unable to write Apple II ".($proDosOutput ? "ProDOS" : "DOS 3.3")." disk image ".$diskPath.".");
 
     $parseOptions->outputFilename = $files["bas"];
     $parseOptions->outputFiles = array_values($files);
@@ -314,6 +320,9 @@ function writeApple2ApplesoftOutputs($basicLines, $parseOptions)
             echo "Apple II cassette WAV: ".$parseOptions->wavRate." Hz, three-byte Applesoft header".PHP_EOL;
         else
         echo "Apple IIc/IIgs cassette WAV omitted: no built-in cassette port".PHP_EOL;
-        echo "Apple II DSK: non-bootable DOS 3.3 data disk with one Applesoft type-A file".PHP_EOL;
+        if($proDosOutput)
+            echo "Apple IIgs PO: non-bootable ProDOS data disk with one Applesoft BASIC file".PHP_EOL;
+        else
+            echo "Apple II DSK: non-bootable DOS 3.3 data disk with one Applesoft type-A file".PHP_EOL;
     }
 }
