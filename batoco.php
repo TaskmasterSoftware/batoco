@@ -173,9 +173,9 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
+    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
+    echo "        -n      set Spectrum/BBC/Atom/SAM tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for Spectrum, including SPECTRUM16K, and TIMEX).\n";
@@ -185,7 +185,7 @@ function usageHelp($exitCode = 1) {
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
     echo "        -d      C64 only: make a .D64 disk image holding the program (named by -n or the output file).\n";
-    echo "        -dsk    CPC only: make an AMSDOS .DSK; Apple II profiles always create a DOS 3.3 data .DSK.\n";
+    echo "        -dsk    CPC only: make an AMSDOS .DSK; Apple II and SAM profiles create data disks by default.\n";
     echo "        -cdt    CPC only: make a native cassette .CDT image for stock machines (named by the output file).\n";
     echo "        -dn     C64 only: the name of the disk in the image (up to 16 characters).\n";
     echo "        -ap     Apple I BASIC profile (currently WOZ).\n";
@@ -311,7 +311,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
+// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only supported for Spectrum, including SPECTRUM16K, or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
@@ -446,6 +446,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."apple2-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-dos33.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-prodos.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-applesoft.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."sam-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -486,6 +487,10 @@ function normalizeMachineType($machineType)
     $aliases = array(
         "SPECTRUM16K" => "SPECTRUM16K",
         "ZXSPECTRUM16K" => "SPECTRUM16K",
+        "SAM" => "SAM",
+        "SAMCOUPE" => "SAM",
+        "SAMCOUPé" => "SAM",
+        "SAMCOUPÉ" => "SAM",
         "VIC20" => "VIC20",
         "PLUS4" => "PLUS4",
         "COMMODORE64" => "C64",
@@ -2436,8 +2441,15 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->outputFormat = "DOS";
             break;
 
+        case "SAM" :
+            $parseOptions->subMachine = "SAM";
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "SAM";
+            break;
+
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
         }
 }
 
@@ -2458,6 +2470,9 @@ function checkOutputFile(&$parseOptions)
                 break;
             case "NEXT" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
+                break;
+            case "SAM" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".TAP";
                 break;
             case "ZX81" :
             case "NF300" :
@@ -2533,7 +2548,7 @@ function checkOutputFile(&$parseOptions)
         switch (strtoupper($Extension))
         {
             case "TAP":
-                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "SPECTRUM16K") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT") and !isOricMachine($parseOptions->machineType))
+                if(($parseOptions->machineType !== "SPECTRUM") and ($parseOptions->machineType !== "SPECTRUM16K") and ($parseOptions->machineType !== "TIMEX") and ($parseOptions->machineType !== "PLUS3") and ($parseOptions->machineType !== "NEXT") and !isSamMachine($parseOptions->machineType) && !isOricMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "TZX":
@@ -2549,7 +2564,8 @@ function checkOutputFile(&$parseOptions)
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -d on the C64 to make a disk image.");
                 break;
             case "DSK":
-                if(!isApple2Machine($parseOptions->machineType) && (!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk))
+                if(!isApple2Machine($parseOptions->machineType) && !isSamMachine($parseOptions->machineType)
+                    && (!isCpcMachine($parseOptions->machineType) || !$parseOptions->outputDsk))
                     Warning("Use -dsk with a CPC machine to make a DSK disk image.");
                 break;
             case "PO":
@@ -4113,8 +4129,9 @@ if($parseOptions->outputCdt)
 }
 if($parseOptions->outputDsk)
 {
-    if(!isCpcMachine($parseOptions->machineType) && !isApple2Machine($parseOptions->machineType))
-        Error("DSK disk images are only available for Amstrad CPC machines (-m CPC464, CPC664 or CPC6128).");
+    if(!isCpcMachine($parseOptions->machineType) && !isApple2Machine($parseOptions->machineType)
+        && !isSamMachine($parseOptions->machineType))
+        Error("DSK disk images are only available for Amstrad CPC, Apple II, and SAM Coupé profiles.");
     if(isCpcMachine($parseOptions->machineType) && ($parseOptions->outputRawFileMode || $parseOptions->outputD64 || $parseOptions->outputWav || $parseOptions->outputTZX || $parseOptions->outputPlus3DOSFileMode))
         Error("Choose DSK output alone; -dsk can't be used with -r, -d, -w, -z or -3.");
 }
@@ -4142,6 +4159,8 @@ if($parseOptions->outputWav)
         case "APPLE1":
         case "APPLE2":
             break;
+        case "SAM":
+            Error("SAM BASIC WAV output is not available yet; use the generated SAM .TAP cassette image.");
         case "PRG":
             Error("WAV output isn't available for Commodore PRG files.");
         default:
@@ -4737,6 +4756,13 @@ if(isBbcMachine($parseOptions->machineType))
 if(isCpcMachine($parseOptions->machineType))
 {
     writeCpcOutputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isSamMachine($parseOptions->machineType))
+{
+    writeSamOutputs($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);

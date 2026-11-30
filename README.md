@@ -5,7 +5,7 @@ inspired by `zmakebas` and supports multiple Sinclair-family formats, several
 Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Apple I Woz
 BASIC's documented subset, Apple II Integer BASIC and Applesoft BASIC, Amstrad CPC Locomotive BASIC,
 MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, and Oric Extended BASIC
-1.0/1.1.
+1.0/1.1, and SAM Coupé BASIC.
 
 ## Requirements
 
@@ -19,7 +19,7 @@ php batoco.php input.bas [options]
 
 The input file comes first. Use `-m` to select a machine:
 
-`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
+`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `SAM`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
@@ -42,6 +42,18 @@ not predict runtime variable or stack use.
 128-byte +3DOS header. The default output is `out.bas`; Next-specific keywords
 use the dedicated Spectrum NEXT token table.
 
+`SAM` targets stock SAM Coupé BASIC. It creates both a SAM-format `.TAP` tape
+image and a SAMDOS/MGT `.DSK` data disk containing one BASIC program. The
+default pair is `out.tap` and `out.dsk`; the output basename becomes the SAMDOS
+filename unless `-n` is supplied (maximum 10 printable ASCII characters). The
+disk is not bootable: start SAMDOS separately, then load the program from the
+disk. `-a` stores an auto-run line in both file headers. Preloaded variables,
+WAV, and raw program output are not supported in this first stage.
+
+The token table and file structures follow the
+[SAM Coupé technical manual](https://github.com/stefandrissen/sam-coupe-technical-manual)
+and the [MGT filesystem reference](https://sinclair.wiki.zxnet.co.uk/wiki/MGT_filesystem).
+
 Examples:
 
 ```sh
@@ -50,6 +62,9 @@ php batoco.php input.bas -m SPECTRUM -n DEMO -o demo.tap
 
 # Create a native Spectrum NEXT BASIC file
 php batoco.php input.bas -m NEXT -o demo-next.bas
+
+# Create SAM Coupé tape and SAMDOS disk files
+php batoco.php input.bas -m SAM -o demo.tap
 
 # Create a Commodore 64 PRG file
 php batoco.php input.bas -m C64 -o demo.prg
@@ -223,7 +238,7 @@ php tests/run.php
 The checks generate files in a temporary directory and remove them afterward.
 They cover representative Spectrum, Spectrum NEXT, ZX81, and ZX80 outputs;
 Spectrum WAV output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4,
-and C128;
+and C128; SAM Coupé tape and SAMDOS disk images;
 MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
 model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV

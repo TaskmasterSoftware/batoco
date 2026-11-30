@@ -723,6 +723,273 @@ try {
         'Spectrum NEXT adds .BAS to extensionless output names'
     );
 
+    $samInput = $writeFixture('sam-sample.bas', "10 PRINT \"HI\"\n20 GOTO 10\n");
+    $samResult = $run(
+        array($samInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-output.tap'),
+        $work
+    );
+    $samTapPath = $work . DIRECTORY_SEPARATOR . 'sam-output.tap';
+    $samDiskPath = $work . DIRECTORY_SEPARATOR . 'sam-output.dsk';
+    $samTap = is_file($samTapPath) ? file_get_contents($samTapPath) : '';
+    $samDisk = is_file($samDiskPath) ? file_get_contents($samDiskPath) : '';
+    $samHeader = strlen($samTap) >= 84 ? substr($samTap, 3, 80) : '';
+    $samProgramLength = strlen($samHeader) === 80
+        ? ord($samHeader[16]) | (ord($samHeader[17]) << 8) | (ord($samHeader[18]) << 16)
+        : 0;
+    $samProgram = strlen($samTap) >= 86 + $samProgramLength
+        ? substr($samTap, 87, $samProgramLength)
+        : '';
+    $check(
+        $samResult['status'] === 0
+            && is_file($samTapPath)
+            && is_file($samDiskPath)
+            && strpos($samResult['output'], 'Warning:') === false,
+        'SAM Coupé creates both native tape and disk outputs without extension warnings'
+    );
+    $check(
+        substr($samTap, 0, 2) === pack('v', 82)
+            && ord($samTap[2]) === 0
+            && ord($samTap[3]) === 16
+            && substr($samHeader, 1, 10) === 'SAMTEST   '
+            && strlen($samProgram) === $samProgramLength
+            && substr($samProgram, -1) === "\xFF",
+        'SAM TAP uses its 80-byte BASIC header and terminated program block'
+    );
+    $samHeaderChecksum = 0;
+    for($i = 2; $i < 84; $i++)
+        $samHeaderChecksum ^= ord($samTap[$i]);
+    $samDataBlockLength = strlen($samTap) >= 86
+        ? unpack('vlength', substr($samTap, 84, 2))['length']
+        : 0;
+    $samDataChecksum = 0;
+    for($i = 86; $i < 86 + $samDataBlockLength; $i++)
+        $samDataChecksum ^= ord($samTap[$i]);
+    $check(
+        $samHeaderChecksum === 0
+            && $samDataBlockLength === $samProgramLength + 2
+            && $samDataChecksum === 0
+            && substr($samProgram, 4, 1) === chr(0xBB)
+            && strpos($samProgram, chr(0xB4)) !== false,
+        'SAM tape blocks have valid XOR checksums and SAM PRINT/GOTO tokens'
+    );
+    $samDirectoryEntry = strlen($samDisk) >= 256 ? substr($samDisk, 0, 256) : '';
+    $samDiskProgramOffset = 40960 + 9; // MGT side 0, track 4, sector 1, after the SAMDOS header
+    $samFileSectorCount = strlen($samDirectoryEntry) === 256
+        ? unpack('ncount', substr($samDirectoryEntry, 11, 2))['count']
+        : 0;
+    $check(
+        strlen($samDisk) === 819200
+            && ord($samDirectoryEntry[0]) === 16
+            && substr($samDirectoryEntry, 1, 10) === 'SAMTEST   '
+            && $samFileSectorCount === 1
+            && ord($samDirectoryEntry[13]) === 4
+            && ord($samDirectoryEntry[14]) === 1
+            && (ord($samDirectoryEntry[15]) & 1) === 1
+            && ord($samDisk[40960]) === 16
+            && substr($samDisk, $samDiskProgramOffset, $samProgramLength) === $samProgram,
+        'SAMDOS disk has a valid MGT directory entry and matching BASIC program'
+    );
+    $check(
+        substr($samDisk, 40960 + 510, 2) === "\0\0",
+        'SAMDOS file sector chain ends with a zero track and sector'
+    );
+
+    $samLongInput = $writeFixture(
+        'sam-multi-sector.bas',
+        "10 REM ".str_repeat('X', 1300)."\n"
+    );
+    $samLongResult = $run(
+        array($samLongInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-multi.tap'),
+        $work
+    );
+    $samLongTap = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-multi.tap');
+    $samLongDisk = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-multi.dsk');
+    $samLongHeader = substr($samLongTap, 3, 80);
+    $samLongProgramLength = ord($samLongHeader[16])
+        | (ord($samLongHeader[17]) << 8)
+        | (ord($samLongHeader[18]) << 16);
+    $samLongProgram = substr($samLongTap, 87, $samLongProgramLength);
+    $samLongDirectoryEntry = substr($samLongDisk, 0, 256);
+    $samExpectedSectors = (int)ceil((9 + $samLongProgramLength) / 510);
+    $samTrackByte = ord($samLongDirectoryEntry[13]);
+    $samSector = ord($samLongDirectoryEntry[14]);
+    $samSeenSectors = array();
+    $samRecoveredFile = '';
+    $samChainTerminated = false;
+    for($i = 0; $i < $samExpectedSectors && $i < 1560; $i++)
+    {
+        $samSide = ($samTrackByte & 0x80) ? 1 : 0;
+        $samTrack = $samTrackByte & 0x7F;
+        $samSectorKey = $samSide.':'.$samTrack.':'.$samSector;
+        if(isset($samSeenSectors[$samSectorKey]) || $samSector < 1 || $samSector > 10)
+            break;
+        $samSeenSectors[$samSectorKey] = true;
+        $samSectorOffset = (($samTrack * 2 + $samSide) * 10 + ($samSector - 1)) * 512;
+        $samRecoveredFile .= substr($samLongDisk, $samSectorOffset, 510);
+        $nextTrackByte = ord($samLongDisk[$samSectorOffset + 510]);
+        $nextSector = ord($samLongDisk[$samSectorOffset + 511]);
+        if($nextTrackByte === 0 && $nextSector === 0)
+        {
+            $samChainTerminated = true;
+            break;
+        }
+        $samTrackByte = $nextTrackByte;
+        $samSector = $nextSector;
+    }
+    $check(
+        $samLongResult['status'] === 0
+            && $samExpectedSectors > 1
+            && $samExpectedSectors === unpack('ncount', substr($samLongDirectoryEntry, 11, 2))['count']
+            && count($samSeenSectors) === $samExpectedSectors
+            && $samChainTerminated
+            && substr($samRecoveredFile, 9, $samLongProgramLength) === $samLongProgram,
+        'SAMDOS multi-sector links reconstruct the complete tape program'
+    );
+
+    $samShortIfInput = $writeFixture(
+        'sam-short-if.bas',
+        "10 IF A=1 THEN PRINT \"YES\": ELSE PRINT \"NO\"\n"
+    );
+    $samShortIf = $run(
+        array($samShortIfInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-short-if.tap'),
+        $work
+    );
+    $samShortIfTap = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-short-if.tap');
+    $samShortIfProgramLength = ord($samShortIfTap[19])
+        | (ord($samShortIfTap[20]) << 8)
+        | (ord($samShortIfTap[21]) << 16);
+    $samShortIfProgram = substr($samShortIfTap, 87, $samShortIfProgramLength);
+    $check(
+        $samShortIf['status'] === 0
+            && strpos($samShortIfProgram, "\xD8") !== false
+            && strpos($samShortIfProgram, "\x8D") !== false
+            && strpos($samShortIfProgram, "\xDA") !== false,
+        'SAM BASIC short IF uses its short IF, THEN, and short ELSE tokens'
+    );
+
+    $samLongIfInput = $writeFixture(
+        'sam-long-if.bas',
+        "10 IF A=1\n20 PRINT \"YES\"\n30 ELSE\n40 PRINT \"NO\"\n50 END IF\n"
+    );
+    $samLongIf = $run(
+        array($samLongIfInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-long-if.tap'),
+        $work
+    );
+    $samLongIfTap = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-long-if.tap');
+    $samLongIfProgramLength = ord($samLongIfTap[19])
+        | (ord($samLongIfTap[20]) << 8)
+        | (ord($samLongIfTap[21]) << 16);
+    $samLongIfProgram = substr($samLongIfTap, 87, $samLongIfProgramLength);
+    $check(
+        $samLongIf['status'] === 0
+            && strpos($samLongIfProgram, "\xD7") !== false
+            && strpos($samLongIfProgram, "\xD9") !== false
+            && strpos($samLongIfProgram, "\xDB") !== false,
+        'SAM BASIC multi-line IF uses the long IF, ELSE, and END IF tokens'
+    );
+
+    $samFeatureInput = $writeFixture(
+        'sam-features.bas',
+        "10 ON ERROR GOTO 100\n20 A=DPEEK(1000) MOD 4\n30 B=BIN 1010\n40 C=&FF\n100 STOP\n"
+    );
+    $samFeature = $run(
+        array($samFeatureInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-features.tap'),
+        $work
+    );
+    $samFeatureTap = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-features.tap');
+    $samFeatureProgramLength = ord($samFeatureTap[19])
+        | (ord($samFeatureTap[20]) << 8)
+        | (ord($samFeatureTap[21]) << 16);
+    $samFeatureProgram = substr($samFeatureTap, 87, $samFeatureProgramLength);
+    $check(
+        $samFeature['status'] === 0
+            && strpos($samFeatureProgram, "\xDD") !== false
+            && strpos($samFeatureProgram, "\xFF\x62") !== false
+            && strpos($samFeatureProgram, "\xFF\x7A") !== false
+            && strpos($samFeatureProgram, "\xFF\x43 1010\x0E\x00\x00\x0A\x00\x00") !== false
+            && strpos($samFeatureProgram, "&FF\x0E\x00\x00\xFF\x00\x00") !== false,
+        'SAM BASIC encodes ON ERROR, functions, binary and hexadecimal literals'
+    );
+
+    $samAutorun = $run(
+        array($samInput, '-m', 'SAM', '-n', 'SAMTEST', '-a', '20', '-o', 'sam-autorun.tap'),
+        $work
+    );
+    $samAutorunTap = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-autorun.tap');
+    $samAutorunDisk = file_get_contents($work . DIRECTORY_SEPARATOR . 'sam-autorun.dsk');
+    $check(
+        $samAutorun['status'] === 0
+            && ord($samAutorunTap[40]) === 0
+            && substr($samAutorunTap, 41, 2) === pack('v', 20)
+            && ord($samAutorunDisk[242]) === 0
+            && substr($samAutorunDisk, 243, 2) === pack('v', 20),
+        'SAM auto-start line is stored in both output headers'
+    );
+
+    $samDiskPrimary = $run(
+        array($samInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-disk-primary.dsk'),
+        $work
+    );
+    $check(
+        $samDiskPrimary['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'sam-disk-primary.dsk')
+            && is_file($work . DIRECTORY_SEPARATOR . 'sam-disk-primary.tap'),
+        'SAM creates the companion tape image when the requested output is .DSK'
+    );
+
+    $samAlias = $run(
+        array($samInput, '-m', 'SAM Coupé', '-n', 'SAMTEST', '-o', 'sam-alias.tap'),
+        $work
+    );
+    $check(
+        $samAlias['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'sam-alias.tap')
+            && is_file($work . DIRECTORY_SEPARATOR . 'sam-alias.dsk'),
+        'SAM Coupé display-name alias selects the SAM BASIC profile'
+    );
+
+    $samTooLongName = $run(
+        array($samInput, '-m', 'SAM', '-n', 'SAM-NAME-TOO-LONG', '-o', 'sam-bad-name.tap'),
+        $work
+    );
+    $check(
+        $samTooLongName['status'] === 2
+            && strpos($samTooLongName['output'], '1 to 10 printable ASCII characters') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-bad-name.tap')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-bad-name.dsk'),
+        'SAM rejects overlong internal filenames before creating either output'
+    );
+
+    foreach(array(
+        array("10 IF A=1\n20 PRINT \"YES\"\n", "unclosed-sam-if.bas"),
+        array("10 END\n", "sam-end.bas")
+    ) as $invalidSam)
+    {
+        $invalidSamInput = $writeFixture($invalidSam[1], $invalidSam[0]);
+        $invalidSamResult = $run(
+            array($invalidSamInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', $invalidSam[1].'.tap'),
+            $work
+        );
+        $check(
+            $invalidSamResult['status'] === 2
+                && !file_exists($work . DIRECTORY_SEPARATOR . $invalidSam[1].'.tap')
+                && !file_exists($work . DIRECTORY_SEPARATOR . $invalidSam[1].'.dsk'),
+            'SAM rejects invalid IF blocks and non-SAM END syntax before writing files'
+        );
+    }
+
+    $samUnsupported = $run(
+        array($samInput, '-m', 'SAM', '-w', '-o', 'sam-no-wav.tap'),
+        $work
+    );
+    $check(
+        $samUnsupported['status'] === 2
+            && strpos($samUnsupported['output'], 'SAM BASIC WAV output is not available yet') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-no-wav.tap')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-no-wav.dsk'),
+        'SAM clearly rejects unsupported WAV output before creating files'
+    );
+
     $timexOnErrInput = $writeFixture(
         'timex-on-err.bas',
         "10 ON ERR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"
@@ -2780,7 +3047,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-basic.php', $work . DIRECTORY_SEPARATOR . 'apple2-basic.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-dos33.php', $work . DIRECTORY_SEPARATOR . 'apple2-dos33.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-prodos.php', $work . DIRECTORY_SEPARATOR . 'apple2-prodos.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'sam-basic.php', $work . DIRECTORY_SEPARATOR . 'sam-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -2993,6 +3261,18 @@ try {
             && is_file($work . DIRECTORY_SEPARATOR . 'web-atom.uef')
             && $webAtomName === 'ATOM-WEB-LONG',
         'web mode writes both Atom formats and keeps the full 13-character tape name'
+    );
+    $response = $httpGet('input=sample.bas&m=SAM&n=WEBTEST&o=web-sam.tap');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-sam.tap') !== false
+            && strpos($response['body'], 'OK: wrote web-sam.dsk') !== false,
+        'web mode reports both SAM Coupé output files'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-sam.tap')
+            && filesize($work . DIRECTORY_SEPARATOR . 'web-sam.dsk') === 819200,
+        'web mode writes SAM cassette and SAMDOS data disk images'
     );
     $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
     $check(
