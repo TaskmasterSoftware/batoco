@@ -627,6 +627,92 @@ try {
             && substr($nextBas, 0, 8) === 'PLUS3DOS',
         'Spectrum NEXT writes native .BAS files without extension warnings'
     );
+    $nextTapResult = $run(
+        array($nextBasicInput, '-m', 'NEXT', '-t', '-n', 'NEXT-TAPE', '-o', 'next-tape-output.bas'),
+        $work
+    );
+    $nextTapPath = $work . DIRECTORY_SEPARATOR . 'next-tape-output.tap';
+    $nextTap = is_file($nextTapPath) ? file_get_contents($nextTapPath) : '';
+    $nextTapHeaderLength = strlen($nextTap) >= 2 ? unpack('vlength', substr($nextTap, 0, 2))['length'] : 0;
+    $nextTapHeader = $nextTapHeaderLength > 0
+        ? substr($nextTap, 2, $nextTapHeaderLength)
+        : '';
+    $nextTapDataOffset = 2 + $nextTapHeaderLength;
+    $nextTapDataLength = strlen($nextTap) >= $nextTapDataOffset + 2
+        ? unpack('vlength', substr($nextTap, $nextTapDataOffset, 2))['length']
+        : 0;
+    $nextTapData = $nextTapDataLength > 0
+        ? substr($nextTap, $nextTapDataOffset + 2, $nextTapDataLength)
+        : '';
+    $nextTapHeaderChecksum = 0;
+    for ($index = 2; $index < 18 && $index < strlen($nextTapHeader); $index++) {
+        $nextTapHeaderChecksum ^= ord($nextTapHeader[$index]);
+    }
+    $nextTapDataChecksum = 0;
+    for ($index = 0; $index < strlen($nextTapData) - 1; $index++) {
+        $nextTapDataChecksum ^= ord($nextTapData[$index]);
+    }
+    $check(
+        $nextTapResult['status'] === 0
+            && is_file($nextTapPath)
+            && !is_file($work . DIRECTORY_SEPARATOR . 'next-tape-output.bas')
+            && strpos($nextTapResult['output'], 'Warning:') === false,
+        'Spectrum NEXT -t selects a .TAP output and replaces the requested extension'
+    );
+    $check(
+        strlen($nextTapHeader) === 19
+            && ord($nextTapHeader[0]) === 0
+            && substr($nextTapHeader, 2, 9) === 'NEXT-TAPE'
+            && ord($nextTapHeader[18]) === $nextTapHeaderChecksum
+            && $nextTapDataLength === strlen($nextTapData)
+            && $nextTapData !== ''
+            && ord($nextTapData[0]) === 0xFF
+            && substr($nextTapData, 1, -1) === substr($nextBas, 128)
+            && ord($nextTapData[strlen($nextTapData) - 1]) === $nextTapDataChecksum,
+        'Spectrum NEXT TAP has valid standard Spectrum header/data blocks and preserves NEXT tokens'
+    );
+    @unlink($work . DIRECTORY_SEPARATOR . 'out.tap');
+    $nextTapDefaultResult = $run(array($nextBasicInput, '-m', 'NEXT', '-t'), $work);
+    $check(
+        $nextTapDefaultResult['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'out.tap'),
+        'Spectrum NEXT -t defaults to out.tap without changing the native out.bas default'
+    );
+    foreach (array(
+        array('-r'),
+        array('-3'),
+        array('-z'),
+        array('-w'),
+    ) as $incompatibleNextOption) {
+        $invalidNextName = 'invalid-next-' . strtolower(substr(implode('', $incompatibleNextOption), 1)) . '.tap';
+        $invalidNextResult = $run(
+            array_merge(array($nextBasicInput, '-m', 'NEXT', '-t', '-o', $invalidNextName), $incompatibleNextOption),
+            $work
+        );
+        $check(
+            $invalidNextResult['status'] === 2
+                && !file_exists($work . DIRECTORY_SEPARATOR . $invalidNextName),
+            'Spectrum NEXT rejects incompatible cassette options before writing output: '
+                . implode(' ', $incompatibleNextOption)
+        );
+    }
+    $nextWavResult = $run(
+        array($nextBasicInput, '-m', 'NEXT', '-w', '-o', 'unverified-next.wav'),
+        $work
+    );
+    $check(
+        $nextWavResult['status'] === 2
+            && strpos($nextWavResult['output'], 'compatibility has not been verified') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'unverified-next.wav'),
+        'Spectrum NEXT WAV remains unavailable until cassette compatibility is verified'
+    );
+    $wrongMachineNextTap = $run(array($nextBasicInput, '-m', 'SPECTRUM', '-t', '-o', 'invalid-spectrum.tap'), $work);
+    $check(
+        $wrongMachineNextTap['status'] === 2
+            && strpos($wrongMachineNextTap['output'], 'only available with -m NEXT') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'invalid-spectrum.tap'),
+        'The NEXT-only TAP selector is rejected for other machine profiles'
+    );
     $nextTotalLength = strlen($nextBas) >= 128 ? unpack('Vsize', substr($nextBas, 11, 4))['size'] : 0;
     $nextDataLength = strlen($nextBas) >= 128 ? unpack('vsize', substr($nextBas, 16, 2))['size'] : 0;
     $nextProgramLength = strlen($nextBas) >= 128 ? unpack('vsize', substr($nextBas, 20, 2))['size'] : 0;
@@ -3100,6 +3186,22 @@ try {
     $check($response['status'] === 200, 'web mode accepts a supported input file');
     $check(strpos($response['body'], 'OK: wrote web.prg') !== false, 'web mode reports its generated output');
     $checkFileHash('web.prg', 'c3dea050ed45d4b2347a4b408ff0cb375a1dbd1b8d3166c51bbb0f3e4cf6531d');
+
+    $response = $httpGet('input=sample.bas&m=NEXT&t=on&o=web-next.bas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-next.tap') !== false
+            && is_file($work . DIRECTORY_SEPARATOR . 'web-next.tap')
+            && !is_file($work . DIRECTORY_SEPARATOR . 'web-next.bas'),
+        'web mode selects NEXT TAP output and changes the requested extension'
+    );
+    $response = $httpGet('input=sample.bas&m=NEXT&w=on&o=web-next-wav.wav');
+    $check(
+        $response['status'] === 400
+            && strpos($response['body'], 'compatibility has not been verified') !== false
+            && !is_file($work . DIRECTORY_SEPARATOR . 'web-next-wav.wav'),
+        'web mode rejects unverified NEXT WAV output without creating a file'
+    );
 
     $response = $httpGet('input=sample.bas&m=APPLE1&ap=WOZ&o=web-apple.bas');
     $check(

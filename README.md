@@ -40,7 +40,12 @@ not predict runtime variable or stack use.
 
 `NEXT` creates native NextBASIC `.BAS` files for NextZXOS, with the standard
 128-byte +3DOS header. The default output is `out.bas`; Next-specific keywords
-use the dedicated Spectrum NEXT token table.
+use the dedicated Spectrum NEXT token table. Add `-t` (`t=on` in web mode) to
+select a standard Spectrum `.TAP` cassette image instead; this writes the
+tokenized BASIC program in standard Spectrum TAP header/data blocks and defaults
+to `out.tap`. The `.BAS` output remains the default. NEXT WAV output is currently
+rejected because compatibility of the existing Spectrum tape-audio path with
+NextBASIC has not been verified.
 
 `SAM` targets stock SAM Coupé BASIC. It creates both a SAM-format `.TAP` tape
 image and a SAMDOS/MGT `.DSK` data disk containing one BASIC program. The
@@ -62,6 +67,9 @@ php batoco.php input.bas -m SPECTRUM -n DEMO -o demo.tap
 
 # Create a native Spectrum NEXT BASIC file
 php batoco.php input.bas -m NEXT -o demo-next.bas
+
+# Create a standard Spectrum TAP cassette image for Spectrum NEXT
+php batoco.php input.bas -m NEXT -t -n DEMO -o demo-next.tap
 
 # Create SAM Coupé tape and SAMDOS disk files
 php batoco.php input.bas -m SAM -o demo.tap
@@ -215,8 +223,11 @@ PRG file and cannot be combined with `-r`.
 
 Other common options include `-v` for verbose output, `-l` for labels, `-a` for
 an autostart line, `-z` for Spectrum/Timex TZX output, and `-w` for WAV tape
-output on supported Sinclair machines. Run `php batoco.php -h` for the complete
-option list.
+output on supported Sinclair machines. `-t` is only for selecting Spectrum TAP
+output from the NEXT profile; it cannot be combined with `-r` or `-3`.
+NEXT tape output is standard `.TAP` only: `-z` and `-w` are rejected, and WAV
+compatibility has not been verified. In web mode use `t=on` with `m=NEXT`.
+Run `php batoco.php -h` for the complete option list.
 
 ## Web requests
 
@@ -236,9 +247,9 @@ php tests/run.php
 ```
 
 The checks generate files in a temporary directory and remove them afterward.
-They cover representative Spectrum, Spectrum NEXT, ZX81, and ZX80 outputs;
-Spectrum WAV output; tokenized PRG output for C64, VIC-20, PET, CBM, Plus/4,
-and C128; SAM Coupé tape and SAMDOS disk images;
+They cover representative Spectrum and Spectrum NEXT `.BAS` and `.TAP` outputs,
+ZX81 and ZX80 outputs; Spectrum WAV output; tokenized PRG output for C64, VIC-20,
+PET, CBM, Plus/4, and C128; SAM Coupé tape and SAMDOS disk images;
 MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
 model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV

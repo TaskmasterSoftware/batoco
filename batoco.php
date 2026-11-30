@@ -162,7 +162,7 @@ function frexp ( $number, $subMachine )
 function usageHelp($exitCode = 1) {
     echo "batoco.php - GPL v3 by TaskmasterSoftware.\n\n";
 
-    echo "usage: php batoco [input_file] [-hlpr3v(vn)] [-a line] [-i incr] [-n speccy_filename]\n";
+    echo "usage: php batoco [input_file] [-hlprt3v(vn)] [-a line] [-i incr] [-n speccy_filename]\n";
     echo "                [-o output_file] [-s line]\n\n";
     echo "Informational Flags\n";
     echo "        -vn     output version number.\n";
@@ -178,9 +178,10 @@ function usageHelp($exitCode = 1) {
     echo "        -n      set Spectrum/BBC/Atom/SAM tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
+    echo "        -t      NEXT only: output a standard Spectrum .TAP cassette image (default is .BAS).\n";
     echo "        -z      output TZX file (only supported for Spectrum, including SPECTRUM16K, and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc and IIgs).\n";
+    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc and IIgs; NEXT is not verified).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
@@ -272,6 +273,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
                 case "-S" : $parseOptions->setLabelsModeStartLineNumber = intOption($needValue($currentParam), 0, 9999, "Label start line number");break;
                 case "-M" : $parseOptions->machineType = strtoupper($needValue($currentParam));break;
                 case "-Z" : $parseOptions->outputTZX = true;break;
+                case "-T" : $parseOptions->outputNextTap = true;break;
                 case "-F" : $parseOptions->parseREM = true;break;
                 case "-W" : $parseOptions->outputWav = true;break;
                 case "-WR" : $parseOptions->wavRate = intOption($needValue($currentParam), 8000, 192000, "WAV sample rate");break;
@@ -314,8 +316,9 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only supported for Spectrum, including SPECTRUM16K, or TIMEX)
+// t=on                     : NEXT only, output a standard Spectrum .TAP cassette image instead of native .BAS
 // f=on                     : Tokenise the contents of REM statements
-// w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple IIc and IIgs have no built-in cassette port)
+// w=on                     : output WAV audio for cassette playback (NEXT tape audio is not verified)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
@@ -327,7 +330,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 //e.g. http://localhost/batoco.php?input=inputfile.bas&v=on&l=on&n=ZMB-TEST&o=outputfile.tap
 function parseWebOptions($source, &$parseOptions)
 {
-    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','f','w','wr','wi','cs','d','dsk','cdt','dn','ap'];
+    $ok_key_names = ['input', 'v', 'a', 'i', 'l', 'n', 'o', 'p', 'r', '3', 's','m','z','t','f','w','wr','wi','cs','d','dsk','cdt','dn','ap'];
     $a = array_change_key_case($source, CASE_UPPER);
     $okUpper = array_map('strtoupper', $ok_key_names);
     foreach(array_keys($a) as $key)
@@ -368,6 +371,7 @@ function parseWebOptions($source, &$parseOptions)
     if (array_key_exists("S",$a) ) $parseOptions->setLabelsModeStartLineNumber = intOption($a['S'], 0, 9999, "Label start line number");
     if (array_key_exists("M",$a) ) $parseOptions->machineType = strtoupper($a['M']);
     if (array_key_exists("Z",$a) ) $parseOptions->outputTZX = true;
+    if (array_key_exists("T",$a) ) $parseOptions->outputNextTap = true;
     if (array_key_exists("F",$a) ) $parseOptions->parseREM = true;
     if (array_key_exists("W",$a) ) $parseOptions->outputWav = true;
     if (array_key_exists("WR",$a) ) $parseOptions->wavRate = intOption($a['WR'], 8000, 192000, "WAV sample rate");
@@ -2436,9 +2440,22 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             $parseOptions->subMachine = "SPECTRUM";
             $parseOptions->caseSensitive = true;
             $parseOptions->lineEnding = 0x0D;
-            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
-                $parseOptions->outputFilename = DEFAULT_OUTPUT_NEXT;
-            $parseOptions->outputFormat = "DOS";
+            if($parseOptions->outputNextTap)
+            {
+                $parseOptions->outputFormat = "TAP";
+                $parseOptions->outputFilename = changeExtension(
+                    $parseOptions->outputFilename == DEFAULT_OUTPUT
+                        ? DEFAULT_OUTPUT_NEXT
+                        : $parseOptions->outputFilename,
+                    "tap"
+                );
+            }
+            else
+            {
+                if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                    $parseOptions->outputFilename = DEFAULT_OUTPUT_NEXT;
+                $parseOptions->outputFormat = "DOS";
+            }
             break;
 
         case "SAM" :
@@ -4072,6 +4089,7 @@ $parseOptions->zx81Mode = false;
 $parseOptions->outputTapeMode = true;
 $parseOptions->outputRawFileMode = false;
 $parseOptions->outputTZX = false;
+$parseOptions->outputNextTap = false;
 $parseOptions->outputWav = false;
 $parseOptions->wavRate = 44100;
 $parseOptions->wavInvert = false;
@@ -4120,6 +4138,17 @@ $sinclairBasic = array();
 $sinclairControlCodes = array();
 $sinclairControlValues = array();
 initArrays($sinclairBasicKeywords, $sinclairBasic, $sinclairControlCodes, $sinclairControlValues, $parseOptions);
+if($parseOptions->outputNextTap)
+{
+    if($parseOptions->machineType !== "NEXT")
+        Error("The -t option is only available with -m NEXT.");
+    if($parseOptions->outputRawFileMode || $parseOptions->outputPlus3DOSFileMode)
+        Error("NEXT .TAP output can't be combined with -r or -3.");
+}
+if($parseOptions->machineType === "NEXT" && $parseOptions->outputTZX)
+    Error("Spectrum NEXT cassette output supports standard .TAP only; TZX output is unavailable.");
+if($parseOptions->machineType === "NEXT" && $parseOptions->outputWav)
+    Error("NEXT WAV cassette output is unavailable because Spectrum tape audio compatibility has not been verified.");
 if($parseOptions->outputCdt)
 {
     if(!isCpcMachine($parseOptions->machineType))
