@@ -2031,6 +2031,52 @@ try {
             && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iic-wav.dsk'),
         'Apple IIc rejects an explicit cassette WAV request before writing output'
     );
+    $apple2ApplesoftIIgs = $run(
+        array($apple2ApplesoftInput, '-m', 'Apple IIgs', '-o', 'apple2-applesoft-iigs.bas'),
+        $work
+    );
+    $apple2ApplesoftIIgsBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs.bas';
+    $apple2ApplesoftIIgsDskPath = $work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs.dsk';
+    $apple2ApplesoftIIgsBas = is_file($apple2ApplesoftIIgsBasPath)
+        ? file_get_contents($apple2ApplesoftIIgsBasPath)
+        : '';
+    $apple2ApplesoftIIgsDisk = is_file($apple2ApplesoftIIgsDskPath)
+        ? file_get_contents($apple2ApplesoftIIgsDskPath)
+        : '';
+    $apple2ApplesoftIIgsDiskFile = $apple2ReadDiskFile($apple2ApplesoftIIgsDisk);
+    $check(
+        $apple2ApplesoftIIgs['status'] === 0
+            && $apple2ApplesoftIIgsBas === $apple2ApplesoftProgram
+            && is_array($apple2ApplesoftIIgsDiskFile)
+            && $apple2ApplesoftIIgsDiskFile['type'] === 0x02
+            && substr(
+                $apple2ApplesoftIIgsDiskFile['data'],
+                0,
+                strlen($apple2ApplesoftDiskPayload)
+            ) === $apple2ApplesoftDiskPayload
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs.wav'),
+        'Apple IIgs creates the shared Applesoft memory file and DOS 3.3 disk without cassette WAV'
+    );
+    $apple2ApplesoftIIgsCanonical = $run(
+        array($apple2ApplesoftInput, '-m', 'APPLE2GS', '-o', 'apple2-applesoft-iigs-canonical.bas'),
+        $work
+    );
+    $check(
+        $apple2ApplesoftIIgsCanonical['status'] === 0
+            && is_file($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs-canonical.dsk'),
+        'Apple IIgs canonical machine name is accepted'
+    );
+    $apple2ApplesoftIIgsWav = $run(
+        array($apple2ApplesoftInput, '-m', 'APPLE2GS', '-w', '-o', 'apple2-applesoft-iigs-wav.bas'),
+        $work
+    );
+    $check(
+        $apple2ApplesoftIIgsWav['status'] === 2
+            && strpos($apple2ApplesoftIIgsWav['output'], 'no built-in cassette port') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs-wav.bas')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'apple2-applesoft-iigs-wav.dsk'),
+        'Apple IIgs rejects an explicit cassette WAV request before writing output'
+    );
 
     $oricInput = $writeFixture('oric-sample.bas', "10 PRINT \"Hello\"\n20 GOTO 10\n");
     foreach (array(
@@ -2498,6 +2544,20 @@ try {
             && !is_file($work . DIRECTORY_SEPARATOR . 'web-apple2c.wav')
             && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2c.dsk') === 35 * 16 * 256,
         'web mode writes Apple IIc Applesoft and DOS 3.3 disk outputs only'
+    );
+    $response = $httpGet('input=sample.bas&m=APPLE2GS&o=web-apple2gs.bas');
+    $check(
+        $response['status'] === 200
+            && strpos($response['body'], 'OK: wrote web-apple2gs.bas') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2gs.dsk') !== false
+            && strpos($response['body'], 'OK: wrote web-apple2gs.wav') === false,
+        'web mode reports Apple IIgs Applesoft and DOS 3.3 outputs without cassette WAV'
+    );
+    $check(
+        is_file($work . DIRECTORY_SEPARATOR . 'web-apple2gs.bas')
+            && !is_file($work . DIRECTORY_SEPARATOR . 'web-apple2gs.wav')
+            && filesize($work . DIRECTORY_SEPARATOR . 'web-apple2gs.dsk') === 35 * 16 * 256,
+        'web mode writes Apple IIgs Applesoft and DOS 3.3 disk outputs only'
     );
     $response = $httpGet('input=sample.bas&m=APPLE1&ap=UNKNOWN&o=web-apple-unknown.bas');
     $check(

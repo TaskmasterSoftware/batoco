@@ -1,9 +1,10 @@
 # Apple II Applesoft BASIC output
 
-Select `APPLE2PLUS`, `APPLE2E`, or `APPLE2C` to create Applesoft BASIC files
-for the Apple II Plus, Apple IIe, or Apple IIc. The three models use the same
-Applesoft token format, so the model profile affects available media rather
-than the BASIC tokenizer.
+Select `APPLE2PLUS`, `APPLE2E`, `APPLE2C`, or `APPLE2GS` to create Applesoft
+BASIC files for the Apple II Plus, Apple IIe, Apple IIc, or Apple IIgs. These
+models use the same Applesoft token format, so the model profile affects
+available media rather than the BASIC tokenizer. `Apple IIgs` is accepted as
+an alias for `APPLE2GS`.
 
 The output set is:
 
@@ -16,12 +17,15 @@ The output set is:
   two-byte little-endian program length, followed by the tokenized program.
 - `.WAV`: Apple II cassette audio on Apple II Plus and IIe. The first cassette
   record contains the two-byte program length and a zero lock flag; the second
-  contains the Applesoft program. Apple IIc does not have a built-in cassette
-  port, so no WAV is generated for that model.
+  contains the Applesoft program. Apple IIc and Apple IIgs do not have a
+  built-in cassette input, so no WAV is generated for either model.
 
 For II Plus and IIe, use the generated cassette WAV through the standard Apple
-II cassette input. For IIc, load the DOS 3.3 data disk after booting from a
-separate system disk. The data disk does not include DOS system tracks.
+II cassette input. On Apple IIc and IIgs, load the DOS 3.3 data disk after
+booting from a separate DOS 3.3 system disk and using a compatible 5.25-inch
+drive. The generated disk does not include DOS system tracks. The IIgs can
+run Apple II software and use 5.25-inch DOS 3.3 media; this profile does not
+generate ProDOS disks.
 
 ## Supported source
 
@@ -48,13 +52,23 @@ disk was mounted in drive 2. `CATALOG,D2` listed the file as type `A`,
 `LOAD APPLE2-SMOKE,D2` loaded it, and `RUN` displayed `DOS 3.3 OK`. MAME's
 optional slot 4 Mockingboard was set to `4play` because the supplied ROM set
 does not include the Mockingboard speech-chip ROM; this does not affect DOS or
-Applesoft disk operation.
+Applesoft disk operation. The IIgs path was tested in MAME 0.277's Apple IIgs
+ROM03 driver. The supplied DOS 3.3 master disk (volume 32) booted in drive 1,
+the generated disk was mounted in drive 2, and `LOAD IIGS-SMOKE,D2` followed by
+`RUN` displayed `DOS 3.3 IIgs OK`. The supplied ROM archive contains a Mega II
+character ROM whose checksum differs from MAME's marked-bad-dump reference, so
+MAME warns that the machine might not run correctly. Despite that warning, the
+DOS 3.3 boot, disk load, and Applesoft output were observed.
 
-Tests also check exact line pointers and tokens, decode the WAV records, and
-reconstruct the DOS 3.3 type-A file including its length prefix.
+Tests also check exact line pointers and tokens, decode the supported-model
+WAV records, and reconstruct DOS 3.3 type-A files including their length
+prefixes.
 
 References:
 
 - [CiderPress II BASIC file notes](https://ciderpress2.com/formatdoc/BASIC-notes.html)
 - [CiderPress II Apple II cassette notes](https://ciderpress2.com/formatdoc/AudioRecording-notes.html)
 - [Applesoft BASIC keyword tokens](https://mirrors.apple2.org.za/apple.cabi.net/FAQs.and.INFO/LanguagesAndProgramming/BASIC.keywords.tokens.txt)
+- [Apple IIgs Owner's Guide](https://arqyv.net/arqyv/asimov/documentation/hardware/machines/Apple_IIGS_Owner's_Guide_alt.PDF)
+- [Apple IIgs DOS 3.3 setup and 5.25-inch drive notes](http://www.retropc.net/mm/appleIIgs/index_01.html)
+- [Apple IIgs cassette-port note](https://www.bigmessowires.com/2015/03/25/apple-ii-emulation-forever)

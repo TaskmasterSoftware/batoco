@@ -4,7 +4,7 @@
 
 function isApple2ApplesoftMachine($machineType)
 {
-    return in_array(strtoupper($machineType), array("APPLE2PLUS", "APPLE2E", "APPLE2C"), true);
+    return in_array(strtoupper($machineType), array("APPLE2PLUS", "APPLE2E", "APPLE2C", "APPLE2GS"), true);
 }
 
 function isApple2CassetteMachine($machineType)
@@ -313,7 +313,7 @@ function writeApple2ApplesoftOutputs($basicLines, $parseOptions)
         if(isset($files["wav"]))
             echo "Apple II cassette WAV: ".$parseOptions->wavRate." Hz, three-byte Applesoft header".PHP_EOL;
         else
-            echo "Apple IIc cassette WAV omitted: no built-in cassette port".PHP_EOL;
+        echo "Apple IIc/IIgs cassette WAV omitted: no built-in cassette port".PHP_EOL;
         echo "Apple II DSK: non-bootable DOS 3.3 data disk with one Applesoft type-A file".PHP_EOL;
     }
 }

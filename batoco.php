@@ -173,14 +173,14 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C\n";
+    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
     echo "        -n      set Spectrum/BBC/Atom tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -z      output TZX file (only supported for Spectrum, including SPECTRUM16K, and TIMEX).\n";
     echo "        -f      tokenise the contents of REM statements.\n";
-    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc).\n";
+    echo "        -w      output WAV audio (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple I and Apple II tape profiles create WAV, except Apple IIc and IIgs).\n";
     echo "        -wr     WAV sample rate, 8000 to 192000 (default 44100).\n";
     echo "        -wi     invert the WAV signal (try this if a machine won't load the tape).\n";
     echo "        -cs     Commodore: lowercase letters in text are the unshifted ones (petcat's way).\n";
@@ -311,11 +311,11 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C)
+// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only supported for Spectrum, including SPECTRUM16K, or TIMEX)
 // f=on                     : Tokenise the contents of REM statements
-// w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple IIc has no built-in cassette port)
+// w=on                     : output WAV audio for cassette playback (SPECTRUM, TIMEX, ZX80, ZX81, LAMBDA, CPC; Apple IIc and IIgs have no built-in cassette port)
 // wr=<rate>                : WAV sample rate from 8000 to 192000 (default 44100)
 // wi=on                    : invert the WAV signal (try this if a machine won't load the tape)
 // cs=on                    : Commodore only, lowercase letters in text are the unshifted ones (the way petcat does it)
@@ -517,6 +517,8 @@ function normalizeMachineType($machineType)
         "APPLEIIEENHANCED" => "APPLE2E",
         "APPLE2C" => "APPLE2C",
         "APPLEIIC" => "APPLE2C",
+        "APPLE2GS" => "APPLE2GS",
+        "APPLEIIGS" => "APPLE2GS",
         "ATOM" => "ACORNATOM",
         "ACORNATOM" => "ACORNATOM",
         "ATARIBASICA" => "ATARIBASICA",
@@ -2361,6 +2363,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
         case "APPLE2PLUS" :
         case "APPLE2E" :
         case "APPLE2C" :
+        case "APPLE2GS" :
             $parseOptions->subMachine = $parseOptions->machineType;
             $parseOptions->caseSensitive = false;
             $parseOptions->lineEnding = 0x0D;
@@ -2434,7 +2437,7 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
             break;
 
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
         }
 }
 
@@ -2485,6 +2488,7 @@ function checkOutputFile(&$parseOptions)
             case "APPLE2PLUS" :
             case "APPLE2E" :
             case "APPLE2C" :
+            case "APPLE2GS" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".BAS";
                 break;
             case "ORIC1" :
@@ -4689,7 +4693,7 @@ if(isApple2Machine($parseOptions->machineType))
     {
         if(!isApple2CassetteMachine($parseOptions->machineType)
             && ($parseOptions->outputWav || strtoupper(pathinfo($parseOptions->outputFilename, PATHINFO_EXTENSION)) === "WAV"))
-            Error("Apple IIc has no built-in cassette port, so Applesoft WAV output is unavailable.");
+            Error("This Apple II model has no built-in cassette port, so Applesoft WAV output is unavailable.");
         writeApple2ApplesoftOutputs($basicLines, $parseOptions);
     }
     else

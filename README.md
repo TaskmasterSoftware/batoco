@@ -25,11 +25,11 @@ The input file comes first. Use `-m` to select a machine:
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
 `ATARI600XL`, `ATARI800XLB`, `ATARI800XLC`, `ATARI65XE`, `ATARI130XE`,
 `ATARI800XE`, `ATARIXEGS`, `ACORNATOM`, `ORIC1`, `ATMOS`, `APPLE1`, `APPLE2`,
-`APPLE2PLUS`, `APPLE2E`, or `APPLE2C`.
+`APPLE2PLUS`, `APPLE2E`, `APPLE2C`, or `APPLE2GS`.
 `MSX` selects MSX1. `VIC-20`,
 `PLUS/4`, `BBC`, `BBC Model A`, `BBC Micro`, `BBC Master`, `Master 128`,
 `Acorn Electron`, `Apple I`, `Apple-1`, `Apple II`, `Apple II Plus`,
-`Apple IIe`, `Apple IIc`, `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC
+`Apple IIe`, `Apple IIc`, `Apple IIgs`, `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC
 model numbers `464`, `664`,
 and `6128` are also accepted.
 
@@ -132,11 +132,12 @@ implementation supports a documented subset of Woz BASIC and rejects other
 syntax rather than emitting an unverified tape. See
 [Apple I output and format notes](documentation/Apple-I-support.md).
 
-`APPLE2` writes Integer BASIC. `APPLE2PLUS`, `APPLE2E`, and `APPLE2C` write
-Applesoft BASIC. Apple II Plus and IIe outputs include a cassette `.wav`; IIc
-does not have a built-in cassette port, so its outputs are `.bas` and `.dsk`
-only. Apple II `.dsk` files are non-bootable DOS 3.3 data disks; boot DOS 3.3
-from another disk first. Each dialect currently supports a documented subset.
+`APPLE2` writes Integer BASIC. `APPLE2PLUS`, `APPLE2E`, `APPLE2C`, and
+`APPLE2GS` write Applesoft BASIC. Apple II Plus and IIe outputs include a
+cassette `.wav`; IIc and IIgs do not have built-in cassette inputs, so their
+outputs are `.bas` and `.dsk` only. Apple II `.dsk` files are non-bootable DOS
+3.3 data disks; boot DOS 3.3 from another disk first. Each dialect currently
+supports a documented subset.
 See the [Integer BASIC notes](documentation/Apple-II-support.md) and
 [Applesoft notes](documentation/Apple-II-Applesoft-support.md).
 

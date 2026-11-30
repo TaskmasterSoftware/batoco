@@ -4,7 +4,7 @@
 
 function isApple2Machine($machineType)
 {
-    return in_array(strtoupper($machineType), array("APPLE2", "APPLE2PLUS", "APPLE2E", "APPLE2C"), true);
+    return in_array(strtoupper($machineType), array("APPLE2", "APPLE2PLUS", "APPLE2E", "APPLE2C", "APPLE2GS"), true);
 }
 
 function apple2IntegerBasicNumberBytes($number, $lineNumber, $allow32768 = false)
