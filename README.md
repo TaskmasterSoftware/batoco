@@ -297,6 +297,22 @@ The Replit VICE package provides these; other systems may need a local VICE ROM
 setup. ROMs are not copied into the repository. Generated disks and emulator
 logs stay in the ignored `generated-artifacts/` directory.
 
+The SAM Coupé emulator check boots SAMDOS in MAME, loads the generated data disk
+from drive 2, runs the BASIC program, and checks a screen-color marker:
+
+```sh
+SAM_ROM_PATH=/path/to/rom31.z5 \
+SAMDOS2_SBT_PATH=/path/to/samdos2.sbt \
+python3 tests/sam-emulator.py
+```
+
+It requires MAME, PHP, the SAM ROM 3.1 image, and a SAMDOS 2.2 SBT boot file.
+The ROM and DOS image are supplied locally and are not added to the repository.
+The generated tape was also run in SimCoupe; its default fast tape trap needs a
+workaround for SAM's 80-byte header. See
+[the SAM emulator check](documentation/SAM-emulator-check.md) for results and
+details.
+
 Native Spectrum NEXT `.BAS` execution was checked in `zx_go` v1.13.3 with the
 official System/Next 26.11a distribution (NextZXOS v2.10a). Both a common
 Spectrum BASIC program and a Next-specific `MOD` program loaded through the

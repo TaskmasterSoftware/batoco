@@ -10,3 +10,4 @@
 - [Apple II MAME setup](apple2-mame-verification.md) — DOS boot needs Disk II ROMs; MAME 0.277's IIc driver also requires its SC01A speech ROM.
 - [DOS 3.3 Applesoft file header](apple2-dos33-applesoft.md) — type-A disk payloads begin with a 16-bit length; the in-memory Applesoft program does not.
 - [Spectrum Next emulator verification](spectrum-next-emulator.md) — use NextZXOS ROMs and SD-card content from the same official distribution for runtime checks.
+- [SAM emulator verification](sam-emulator-verification.md) — SimCoupe 1.2.17's fast tape trap assumes 17-byte Spectrum headers, not SAM's 80-byte header.
