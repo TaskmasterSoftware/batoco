@@ -932,6 +932,143 @@ try {
         'SAMDOS multi-sector links reconstruct the complete tape program'
     );
 
+    $samMaximumProgramSize = 512 * 1024;
+    $samMaximumLineCount = 1024;
+    $samMaximumFillBytes = $samMaximumProgramSize - 1 - ($samMaximumLineCount * 7);
+    $samMaximumBaseFill = intdiv($samMaximumFillBytes, $samMaximumLineCount);
+    $samMaximumExtraFill = $samMaximumFillBytes % $samMaximumLineCount;
+    $samMaximumLines = array();
+    for($lineIndex = 0; $lineIndex < $samMaximumLineCount; $lineIndex++)
+    {
+        $fillLength = $samMaximumBaseFill + ($lineIndex < $samMaximumExtraFill ? 1 : 0);
+        $samMaximumLines[] = (10 + $lineIndex)." REM ".str_repeat('X', $fillLength);
+    }
+    $samMaximumInput = $writeFixture(
+        'sam-maximum-disk.bas',
+        implode("\n", $samMaximumLines)."\n"
+    );
+    $samMaximumResult = $run(
+        array($samMaximumInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-maximum-disk.tap'),
+        $work
+    );
+    $samMaximumTapPath = $work . DIRECTORY_SEPARATOR . 'sam-maximum-disk.tap';
+    $samMaximumDiskPath = $work . DIRECTORY_SEPARATOR . 'sam-maximum-disk.dsk';
+    $samMaximumTap = is_file($samMaximumTapPath) ? file_get_contents($samMaximumTapPath) : '';
+    $samMaximumDisk = is_file($samMaximumDiskPath) ? file_get_contents($samMaximumDiskPath) : '';
+    $samMaximumHeader = strlen($samMaximumTap) >= 84 ? substr($samMaximumTap, 3, 80) : '';
+    $samMaximumProgramLength = strlen($samMaximumHeader) === 80
+        ? ord($samMaximumHeader[16])
+            | (ord($samMaximumHeader[17]) << 8)
+            | (ord($samMaximumHeader[18]) << 16)
+        : 0;
+    $samMaximumProgram = strlen($samMaximumTap) >= 87 + $samMaximumProgramLength
+        ? substr($samMaximumTap, 87, $samMaximumProgramLength)
+        : '';
+    $samMaximumDirectoryEntry = strlen($samMaximumDisk) >= 256
+        ? substr($samMaximumDisk, 0, 256)
+        : '';
+    $samMaximumExpectedSectors = (int)ceil((9 + $samMaximumProgramSize) / 510);
+    $samMaximumDirectorySectors = strlen($samMaximumDirectoryEntry) === 256
+        ? unpack('ncount', substr($samMaximumDirectoryEntry, 11, 2))['count']
+        : 0;
+    $samMaximumTrackByte = strlen($samMaximumDirectoryEntry) === 256
+        ? ord($samMaximumDirectoryEntry[13])
+        : 0;
+    $samMaximumSector = strlen($samMaximumDirectoryEntry) === 256
+        ? ord($samMaximumDirectoryEntry[14])
+        : 0;
+    $samMaximumSeen = array();
+    $samMaximumRecoveredFile = '';
+    $samMaximumChainValid = true;
+    $samMaximumChainTerminated = false;
+    $samMaximumReachedSideOne = false;
+    $samMaximumPreviousSide = 0;
+    for($sectorIndex = 0;
+        $sectorIndex < $samMaximumExpectedSectors && $sectorIndex < 1560;
+        $sectorIndex++)
+    {
+        $side = ($samMaximumTrackByte & 0x80) ? 1 : 0;
+        $track = $samMaximumTrackByte & 0x7F;
+        $sectorKey = $side.':'.$track.':'.$samMaximumSector;
+        if($track > 79 || $samMaximumSector < 1 || $samMaximumSector > 10
+            || isset($samMaximumSeen[$sectorKey]))
+        {
+            $samMaximumChainValid = false;
+            break;
+        }
+        $samMaximumSeen[$sectorKey] = true;
+        $samMaximumReachedSideOne = $samMaximumReachedSideOne || $side === 1;
+        if($side === 1 && $samMaximumPreviousSide === 0)
+            $samMaximumReachedSideOne = true;
+        $samMaximumPreviousSide = $side;
+        $sectorOffset = (($track * 2 + $side) * 10 + ($samMaximumSector - 1)) * 512;
+        $samMaximumRecoveredFile .= substr($samMaximumDisk, $sectorOffset, 510);
+        $nextTrackByte = ord($samMaximumDisk[$sectorOffset + 510]);
+        $nextSector = ord($samMaximumDisk[$sectorOffset + 511]);
+        if($nextTrackByte === 0 && $nextSector === 0)
+        {
+            $samMaximumChainTerminated = true;
+            if($sectorIndex + 1 !== $samMaximumExpectedSectors)
+                $samMaximumChainValid = false;
+            break;
+        }
+        if($nextSector < 1 || $nextSector > 10 || ($nextTrackByte & 0x7F) > 79)
+        {
+            $samMaximumChainValid = false;
+            break;
+        }
+        $samMaximumTrackByte = $nextTrackByte;
+        $samMaximumSector = $nextSector;
+    }
+    $samMaximumAllocationMapValid = strlen($samMaximumDirectoryEntry) === 256;
+    if($samMaximumAllocationMapValid)
+    {
+        for($sectorIndex = 0; $sectorIndex < 1560; $sectorIndex++)
+        {
+            $mapByte = ord($samMaximumDirectoryEntry[15 + intdiv($sectorIndex, 8)]);
+            $isAllocated = (($mapByte >> ($sectorIndex % 8)) & 1) === 1;
+            if($isAllocated !== ($sectorIndex < $samMaximumExpectedSectors))
+                $samMaximumAllocationMapValid = false;
+        }
+    }
+    $samMaximumFileData = chr(16)
+        .pack('v', $samMaximumProgramLength % 16384)
+        .pack('v', 0x8000)
+        ."\0\0"
+        .chr(intdiv($samMaximumProgramLength, 16384))
+        .chr(0)
+        .$samMaximumProgram;
+    $check(
+        $samMaximumResult['status'] === 0
+            && $samMaximumProgramLength === $samMaximumProgramSize
+            && strlen($samMaximumProgram) === $samMaximumProgramSize
+            && $samMaximumDirectorySectors === $samMaximumExpectedSectors
+            && count($samMaximumSeen) === $samMaximumExpectedSectors
+            && $samMaximumChainValid
+            && $samMaximumChainTerminated
+            && $samMaximumReachedSideOne
+            && substr($samMaximumRecoveredFile, 0, strlen($samMaximumFileData)) === $samMaximumFileData
+            && $samMaximumAllocationMapValid,
+        'SAMDOS reconstructs an exact 512 KiB program across both sides with a matching directory allocation map'
+    );
+    $samOverLimitLines = $samMaximumLines;
+    $samOverLimitLines[0] .= 'X';
+    $samOverLimitInput = $writeFixture(
+        'sam-over-limit-disk.bas',
+        implode("\n", $samOverLimitLines)."\n"
+    );
+    $samOverLimitResult = $run(
+        array($samOverLimitInput, '-m', 'SAM', '-n', 'SAMTEST', '-o', 'sam-over-limit-disk.tap'),
+        $work
+    );
+    $check(
+        $samOverLimitResult['status'] === 2
+            && strpos($samOverLimitResult['output'], 'exceeds the 512 KB supported file size') !== false
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-over-limit-disk.tap')
+            && !file_exists($work . DIRECTORY_SEPARATOR . 'sam-over-limit-disk.dsk'),
+        'SAMDOS rejects the first byte over the supported program size without leaving outputs'
+    );
+
     $samShortIfInput = $writeFixture(
         'sam-short-if.bas',
         "10 IF A=1 THEN PRINT \"YES\": ELSE PRINT \"NO\"\n"
