@@ -1971,6 +1971,43 @@ try {
         'Apple II Applesoft disk stores the DOS 3.3 length prefix and tokenized program'
     );
 
+    $apple2MultiSectorSource = "10 PRINT \"MULTI-SECTOR OK\"\n"
+        ."20 REM ".str_repeat('A', 120)."\n"
+        ."30 REM ".str_repeat('B', 120)."\n"
+        ."40 REM ".str_repeat('C', 120)."\n"
+        ."50 REM ".str_repeat('D', 120)."\n"
+        ."60 END\n";
+    $apple2MultiSectorInput = $writeFixture('apple2-multisector.bas', $apple2MultiSectorSource);
+    $apple2MultiSectorResult = $run(
+        array($apple2MultiSectorInput, '-m', 'APPLE2E', '-o', 'apple2-multisector.bas'),
+        $work
+    );
+    $apple2MultiSectorBasPath = $work . DIRECTORY_SEPARATOR . 'apple2-multisector.bas';
+    $apple2MultiSectorDskPath = $work . DIRECTORY_SEPARATOR . 'apple2-multisector.dsk';
+    $apple2MultiSectorProgram = is_file($apple2MultiSectorBasPath)
+        ? file_get_contents($apple2MultiSectorBasPath)
+        : '';
+    $apple2MultiSectorDisk = is_file($apple2MultiSectorDskPath)
+        ? file_get_contents($apple2MultiSectorDskPath)
+        : '';
+    $apple2MultiSectorFile = $apple2ReadDiskFile($apple2MultiSectorDisk);
+    $apple2MultiSectorPayload = pack('v', strlen($apple2MultiSectorProgram))
+        .$apple2MultiSectorProgram;
+    $apple2MultiSectorDataSectors = (int)ceil(strlen($apple2MultiSectorPayload) / 256);
+    $check(
+        $apple2MultiSectorResult['status'] === 0
+            && strlen($apple2MultiSectorProgram) > 512
+            && is_array($apple2MultiSectorFile)
+            && $apple2MultiSectorFile['type'] === 0x02
+            && $apple2MultiSectorFile['name'] === 'APPLE2-MULTISECTOR'
+            && $apple2MultiSectorFile['listCount'] === 1
+            && $apple2MultiSectorFile['fileSectors'] === $apple2MultiSectorDataSectors + 1
+            && $apple2MultiSectorDataSectors >= 3
+            && substr($apple2MultiSectorFile['data'], 0, strlen($apple2MultiSectorPayload))
+                === $apple2MultiSectorPayload,
+        'Apple II multi-sector Applesoft file preserves its length prefix and complete program'
+    );
+
     $apple2ApplesoftWav = is_file($apple2ApplesoftWavPath)
         ? file_get_contents($apple2ApplesoftWavPath)
         : '';

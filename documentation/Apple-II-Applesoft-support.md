@@ -50,11 +50,12 @@ The generated disk was tested in MAME 0.277 using its Apple IIe emulation and
 an Apple DOS 3.3 boot disk (volume 32) in drive 1. The generated Applesoft data
 disk was mounted in drive 2. `CATALOG,D2` listed the file as type `A`,
 `LOAD APPLE2-SMOKE,D2` loaded it, and `RUN` displayed `DOS 3.3 OK`. MAME's
-optional slot 4 Mockingboard was set to `4play` because the supplied ROM set
-does not include the Mockingboard speech-chip ROM; this does not affect DOS or
-Applesoft disk operation. The IIgs path was tested in MAME 0.277's Apple IIgs
-ROM03 driver. The supplied DOS 3.3 master disk (volume 32) booted in drive 1,
-the generated disk was mounted in drive 2, and `LOAD IIGS-SMOKE,D2` followed by
+default slot 4 Mockingboard was replaced with the `4play` card because the
+supplied ROM set does not include the Mockingboard speech-chip ROM; this does
+not affect DOS or Applesoft disk operation. The IIgs path was tested in MAME
+0.277's Apple IIgs ROM03 driver. The supplied DOS 3.3 master disk (volume 32)
+booted in drive 1, the generated disk was mounted in drive 2, and
+`LOAD IIGS-SMOKE,D2` followed by
 `RUN` displayed `DOS 3.3 IIgs OK`. The supplied ROM archive contains a Mega II
 character ROM whose checksum differs from MAME's marked-bad-dump reference, so
 MAME warns that the machine might not run correctly. Despite that warning, the
@@ -62,7 +63,13 @@ DOS 3.3 boot, disk load, and Applesoft output were observed.
 
 Tests also check exact line pointers and tokens, decode the supported-model
 WAV records, and reconstruct DOS 3.3 type-A files including their length
-prefixes.
+prefixes. A larger Applesoft fixture exceeds 512 token bytes; its disk test
+checks that the catalog allocates multiple data sectors and that DOS 3.3's
+two-byte length prefix and complete program are preserved. This fixture was also
+run in MAME 0.277's Apple IIe profile with the DOS 3.3 master disk (volume 32)
+in drive 1 and the generated disk in drive 2. `CATALOG,D2` listed
+`APPLE2-MULTISECTOR` as type `A` with four allocated sectors;
+`LOAD APPLE2-MULTISECTOR,D2` followed by `RUN` displayed `MULTI-SECTOR OK`.
 
 References:
 
