@@ -1372,7 +1372,7 @@ try {
         );
 
         $firstText = "\x87 \"HI\": ".$goToTokens." 20";
-        $secondText = "\x85 A".$equalsToken."1 ".$thenToken."\x8A";
+        $secondText = "\x85 A".$equalsToken."1 ".$thenToken." \x8A";
         $firstLineAddress = 0x1E00;
         $secondLineAddress = $firstLineAddress + 4 + strlen($firstText) + 1;
         $endAddress = $secondLineAddress + 4 + strlen($secondText) + 1;
@@ -1422,7 +1422,7 @@ try {
         );
     }
 
-    $cocoDragonBadLineInput = $writeFixture('coco-dragon-bad-line.bas', "32768 END\n");
+    $cocoDragonBadLineInput = $writeFixture('coco-dragon-bad-line-input.bas', "32768 END\n");
     $cocoDragonBadLine = $run(
         array($cocoDragonBadLineInput, '-m', 'DRAGON32', '-o', 'coco-dragon-bad-line.cas'),
         $work
@@ -3495,7 +3495,8 @@ try {
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-prodos.php', $work . DIRECTORY_SEPARATOR . 'apple2-prodos.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'apple2-applesoft.php', $work . DIRECTORY_SEPARATOR . 'apple2-applesoft.php')
         || !copy($root . DIRECTORY_SEPARATOR . 'sam-basic.php', $work . DIRECTORY_SEPARATOR . 'sam-basic.php')
-        || !copy($root . DIRECTORY_SEPARATOR . 'trs80-basic.php', $work . DIRECTORY_SEPARATOR . 'trs80-basic.php')) {
+        || !copy($root . DIRECTORY_SEPARATOR . 'trs80-basic.php', $work . DIRECTORY_SEPARATOR . 'trs80-basic.php')
+        || !copy($root . DIRECTORY_SEPARATOR . 'coco-dragon-basic.php', $work . DIRECTORY_SEPARATOR . 'coco-dragon-basic.php')) {
         throw new RuntimeException('Could not prepare the web-mode test copy.');
     }
     $socket = stream_socket_server('tcp://127.0.0.1:0', $socketError, $socketMessage);
@@ -3751,6 +3752,23 @@ try {
             && is_file($work . DIRECTORY_SEPARATOR . 'web-trs80.wav'),
         'web mode writes editable, tokenized, and audio TRS-80 outputs'
     );
+    foreach (array('COCO2', 'DRAGON64') as $machine) {
+        $base = 'web-'.strtolower($machine);
+        $response = $httpGet('input=sample.bas&m='.$machine.'&o='.$base.'.cas');
+        $check(
+            $response['status'] === 200
+                && strpos($response['body'], 'OK: wrote '.$base.'.bas') !== false
+                && strpos($response['body'], 'OK: wrote '.$base.'.cas') !== false
+                && strpos($response['body'], 'OK: wrote '.$base.'.wav') !== false,
+            'web mode reports all three '.$machine.' output files'
+        );
+        $check(
+            is_file($work.'/'.$base.'.bas')
+                && substr(file_get_contents($work.'/'.$base.'.cas'), 0, 4) === "\x55\x55\x55\x55"
+                && substr(file_get_contents($work.'/'.$base.'.wav'), 0, 4) === 'RIFF',
+            'web mode creates all '.$machine.' output formats'
+        );
+    }
     $response = $httpGet('input=sample.bas&m=ATARI800XL&o=bad-atari.bas');
     $check(
         $response['status'] === 400
