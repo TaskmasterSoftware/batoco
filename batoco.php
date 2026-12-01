@@ -173,9 +173,9 @@ function usageHelp($exitCode = 1) {
     echo "        -l      use labels rather than line numbers.\n";
     echo "        -s      in labels mode, set starting line number.\n";
     echo "Settings Flags\n";
-    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
+    echo "        -m      set machine type: SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, COCO1, COCO2, DRAGON32, DRAGON64, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS\n";
     echo "        -a      set auto-start line of basic file (default none).\n";
-    echo "        -n      set Spectrum/BBC/Atom/SAM/TRS-80 tape filename, MSX/Oric cassette name, or Atari CAS description.\n";
+    echo "        -n      set cassette filename or description where supported.\n";
     echo "        -o      specify output file (default ",DEFAULT_OUTPUT,").\n";
     echo "        -r      output raw headerless file (default is .tap file).\n";
     echo "        -t      NEXT only: output a standard Spectrum .TAP cassette image (default is .BAS).\n";
@@ -313,7 +313,7 @@ function parseCliOptions($argv, $nextParam, &$parseOptions)
 // r=on                     : output raw headerless file (default is .tap file).
 // 3=on                     : output a +3DOS compatible file (default is .tap file).
 // s=<StartNumber>          : in labels mode, set starting line number
-// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
+// m=<Machine>              : machine type (SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, COCO1, COCO2, DRAGON32, DRAGON64, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS)
 // input=<Input filename>   : Name of the file (in the script's input directory) to read and convert
 // z=on                     : output a TZX file (only supported for Spectrum, including SPECTRUM16K, or TIMEX)
 // t=on                     : NEXT only, output a standard Spectrum .TAP cassette image instead of native .BAS
@@ -452,6 +452,7 @@ require_once __DIR__.DIRECTORY_SEPARATOR."apple2-prodos.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."apple2-applesoft.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."sam-basic.php";
 require_once __DIR__.DIRECTORY_SEPARATOR."trs80-basic.php";
+require_once __DIR__.DIRECTORY_SEPARATOR."coco-dragon-basic.php";
 
 //--------------------------------------------Add File Headers--------------------------------------------------------
 //=================================== Commodore BASIC ===================================
@@ -465,6 +466,7 @@ define("DEFAULT_OUTPUT_ATARI", "out.bas");
 define("DEFAULT_OUTPUT_ATOM", "out.bin");
 define("DEFAULT_OUTPUT_NEXT", "out.bas");
 define("DEFAULT_OUTPUT_TRS80", "out.cas");
+define("DEFAULT_OUTPUT_COCODRAGON", "out.cas");
 define("C64_LOAD_ADDRESS", 0x0801);
 define("C64_BASIC_LIMIT", 0xA000); //BASIC RAM ends at $9FFF
 define("SPECTRUM16K_MAX_BASIC_BYTES", 0x8000 - 0x5CCB);
@@ -502,6 +504,24 @@ function normalizeMachineType($machineType)
         "TRS80MODELI" => "TRS80",
         "TRS80MODEL1" => "TRS80",
         "TRS80LEVELII" => "TRS80",
+        "COCO" => "COCO2",
+        "TANDYCOCO" => "COCO2",
+        "TRS80COCO" => "COCO2",
+        "COLORCOMPUTER" => "COCO2",
+        "TANDYCOLORCOMPUTER" => "COCO2",
+        "COCO1" => "COCO1",
+        "TANDYCOCO1" => "COCO1",
+        "TRS80COCO1" => "COCO1",
+        "COLORCOMPUTER1" => "COCO1",
+        "TANDYCOLORCOMPUTER1" => "COCO1",
+        "COCO2" => "COCO2",
+        "TANDYCOCO2" => "COCO2",
+        "TRS80COCO2" => "COCO2",
+        "COLORCOMPUTER2" => "COCO2",
+        "TANDYCOLORCOMPUTER2" => "COCO2",
+        "DRAGON" => "DRAGON32",
+        "DRAGON32" => "DRAGON32",
+        "DRAGON64" => "DRAGON64",
         "VIC20" => "VIC20",
         "PLUS4" => "PLUS4",
         "COMMODORE64" => "C64",
@@ -2481,8 +2501,20 @@ function initArrays(&$keywordArray, &$characterArray, &$controlCodeArray, &$cont
                 $parseOptions->outputFilename = DEFAULT_OUTPUT_TRS80;
             break;
 
+        case "COCO1" :
+        case "COCO2" :
+        case "DRAGON32" :
+        case "DRAGON64" :
+            $parseOptions->subMachine = $parseOptions->machineType;
+            $parseOptions->caseSensitive = false;
+            $parseOptions->lineEnding = 0x0D;
+            $parseOptions->outputFormat = "COCODRAGON";
+            if($parseOptions->outputFilename == DEFAULT_OUTPUT)
+                $parseOptions->outputFilename = DEFAULT_OUTPUT_COCODRAGON;
+            break;
+
             default :
-                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
+                Error("Invalid machine type specified: Valid machines are SPECTRUM, SPECTRUM16K, LAMBDA1, LAMBDA2, ZX80, ZX81, TIMEX, PLUS3, NEXT, SAM, TRS80, COCO1, COCO2, DRAGON32, DRAGON64, NF300, C64, VIC20, PET, CBM, PLUS4, C128, BBCMODELA, BBCMICRO, BBCMASTER, ELECTRON, CPC464, CPC664, CPC6128, MSX1, MSX2, ATARIBASICA, ATARIBASICB, ATARIBASICC, ATARI400, ATARI800, ATARI600XL, ATARI800XLB, ATARI800XLC, ATARI65XE, ATARI130XE, ATARI800XE, ATARIXEGS, ACORNATOM, ORIC1, ATMOS, APPLE1, APPLE2, APPLE2PLUS, APPLE2E, APPLE2C, APPLE2GS");
         }
 }
 
@@ -2526,6 +2558,12 @@ function checkOutputFile(&$parseOptions)
             case "PLUS4" :
             case "C128" :
                 $parseOptions->outputFilename=$parseOptions->outputFilename.".PRG";
+                break;
+            case "COCO1" :
+            case "COCO2" :
+            case "DRAGON32" :
+            case "DRAGON64" :
+                $parseOptions->outputFilename=$parseOptions->outputFilename.".CAS";
                 break;
             case "BBCMODELA" :
             case "BBCMICRO" :
@@ -2633,17 +2671,18 @@ function checkOutputFile(&$parseOptions)
                 if(!isCpcMachine($parseOptions->machineType) && !isMsxMachine($parseOptions->machineType)
                     && !isAtariMachine($parseOptions->machineType) && !isApple1Machine($parseOptions->machineType)
                     && !isApple2Machine($parseOptions->machineType) && $parseOptions->machineType !== "NEXT"
-                    && !isTrs80Machine($parseOptions->machineType))
+                    && !isTrs80Machine($parseOptions->machineType) && !isCocoDragonMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Trusting you know best.");
                 break;
             case "CAS":
                 if(!isMsxMachine($parseOptions->machineType) && !isAtariMachine($parseOptions->machineType)
-                    && !isTrs80Machine($parseOptions->machineType))
-                    Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use an MSX or Atari profile for a CAS cassette image.");
+                    && !isTrs80Machine($parseOptions->machineType) && !isCocoDragonMachine($parseOptions->machineType))
+                    Warning("Unusual file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use an MSX, Atari, CoCo, Dragon, or TRS-80 profile for a CAS cassette image.");
                 break;
             case "WAV":
                 if(!$parseOptions->outputWav && !isApple1Machine($parseOptions->machineType)
-                    && !isApple2Machine($parseOptions->machineType) && !isTrs80Machine($parseOptions->machineType))
+                    && !isApple2Machine($parseOptions->machineType) && !isTrs80Machine($parseOptions->machineType)
+                    && !isCocoDragonMachine($parseOptions->machineType))
                     Warning("Unusal file extension ".$Extension." given for machine type ".$parseOptions->machineType.". Use -w to make a WAV recording.");
                 break;
             case "O":
@@ -4210,6 +4249,7 @@ if($parseOptions->outputWav)
         case "APPLE1":
         case "APPLE2":
         case "TRS80":
+        case "COCODRAGON":
             break;
         case "SAM":
             Error("SAM BASIC WAV output is not available yet; use the generated SAM .TAP cassette image.");
@@ -4822,6 +4862,13 @@ if(isSamMachine($parseOptions->machineType))
 if(isTrs80Machine($parseOptions->machineType))
 {
     writeTrs80Outputs($basicLines, $parseOptions);
+    if(WEB_MODE)
+        webFinish($parseOptions);
+    exit(0);
+}
+if(isCocoDragonMachine($parseOptions->machineType))
+{
+    writeCocoDragonOutputs($basicLines, $parseOptions);
     if(WEB_MODE)
         webFinish($parseOptions);
     exit(0);

@@ -5,7 +5,8 @@ inspired by `zmakebas` and supports multiple Sinclair-family formats, several
 Commodore BASIC dialects, BBC BASIC I/II/IV, Acorn Atom BASIC, Apple I Woz
 BASIC's documented subset, Apple II Integer BASIC and Applesoft BASIC, Amstrad CPC Locomotive BASIC,
 MSX BASIC 1.0/2.0, Atari BASIC Revisions A, B, and C, Oric Extended BASIC
-1.0/1.1, SAM Coupé BASIC, and TRS-80 Model I Level II BASIC.
+1.0/1.1, SAM Coupé BASIC, TRS-80 Model I Level II BASIC, Tandy Color Computer
+1/2 BASIC, and Dragon 32/64 BASIC.
 
 ## Requirements
 
@@ -19,7 +20,7 @@ php batoco.php input.bas [options]
 
 The input file comes first. Use `-m` to select a machine:
 
-`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `SAM`, `TRS80`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
+`SPECTRUM`, `SPECTRUM16K`, `TIMEX`, `PLUS3`, `NEXT`, `SAM`, `TRS80`, `COCO1`, `COCO2`, `DRAGON32`, `DRAGON64`, `ZX80`, `ZX81`, `LAMBDA1`, `LAMBDA2`,
 `NF300`, `C64`, `VIC20`, `PET`, `CBM`, `PLUS4`, `C128`, `BBCMODELA`, `BBCMICRO`,
 `BBCMASTER`, `ELECTRON`, `CPC464`, `CPC664`, `CPC6128`, `MSX1`, `MSX2`,
 `ATARIBASICA`, `ATARIBASICB`, `ATARIBASICC`, `ATARI400`, `ATARI800`,
@@ -32,6 +33,8 @@ The input file comes first. Use `-m` to select a machine:
 `Apple IIe`, `Apple IIc`, `Apple IIgs`, `Acorn Atom`, `Atom`, `Oric-1`, `Oric`, and the CPC
 model numbers `464`, `664`,
 and `6128` are also accepted. `TRS-80 Model I` is accepted as a machine alias.
+`CoCo` selects the Color Computer 2 profile; `Tandy Color Computer 1/2` and
+`Dragon 32/64` are also accepted.
 
 `SPECTRUM` keeps the existing 48K-compatible profile. `SPECTRUM16K` (also
 accepted as `Spectrum 16K`) uses the same BASIC tokens and tape formats but
@@ -67,6 +70,20 @@ pause. The cassette program starts at the Level II text-memory address `$4309`.
 The profile does not create disk images or emulate other TRS-80 models yet.
 See [TRS-80 output and format notes](documentation/TRS-80-support.md).
 
+`COCO1` and `COCO2` target Tandy Color BASIC; `DRAGON32` and `DRAGON64` target
+the corresponding Dragon BASIC. Each profile creates an editable ASCII `.bas`
+listing, a standard `.cas` cassette image, and a `.wav` recording. CoCo and
+Dragon use different token tables, so the converter selects the machine's
+tokens rather than treating them as interchangeable. `-n` sets the cassette
+name (up to eight printable ASCII characters); otherwise the output basename
+is used. The tape image contains 128-byte leaders, a BASIC namefile block,
+data blocks of up to 255 bytes, and an end-of-file block. WAV output inserts
+the half-second pause between the namefile and program data and uses the
+1200/2400 Hz cassette tones. The default BASIC program area starts at `$1E00`
+and is limited to the first 32 KB. CoCo 3, disk-only BASIC commands, and
+machine-specific RAM-size profiles are not included in this first stage.
+See [CoCo and Dragon output and format notes](documentation/CoCo-Dragon-support.md).
+
 Examples:
 
 ```sh
@@ -84,6 +101,12 @@ php batoco.php input.bas -m SAM -o demo.tap
 
 # Create TRS-80 Model I Level II BASIC tape and audio
 php batoco.php input.bas -m TRS80 -n D -o demo.cas
+
+# Create Color Computer 2 cassette and audio files
+php batoco.php input.bas -m COCO2 -n DEMO -o demo.cas
+
+# Create Dragon 32 cassette and audio files
+php batoco.php input.bas -m DRAGON32 -n DEMO -o demo.cas
 
 # Create a Commodore 64 PRG file
 php batoco.php input.bas -m C64 -o demo.prg
@@ -262,6 +285,7 @@ They cover representative Spectrum and Spectrum NEXT `.BAS` and `.TAP` outputs,
 ZX81 and ZX80 outputs; Spectrum WAV output; tokenized PRG output for C64, VIC-20,
 PET, CBM, Plus/4, and C128; SAM Coupé tape and SAMDOS disk images;
 TRS-80 Model I Level II ASCII listings, tokenized CAS layout, and 500-baud WAV timing;
+CoCo and Dragon BASIC token streams, CAS block checksums, and 1200/2400 Hz WAV timing;
 MSX1/MSX2 tokenized BASIC and CAS headers, native number encodings, and
 model-specific keyword checks;
 representative BASIC 3.5 and BASIC 7.0 extension tokens; BBC BASIC II/IV
@@ -443,7 +467,8 @@ not audio. Use `LOAD "C:"` to load it or `RUN "C:"` to load and run it. The
 optional `-n` value is stored as the cassette description. See
 [detailed Atari output and format notes](documentation/Atari-support.md).
 
-The next planned 1980s microcomputer family after Acorn Atom is Apple 8-bit.
+After TRS-80, the 8-bit roadmap adds Tandy Color Computer and Dragon support,
+then Japanese micros, Thomson MO5/TO7/TO9, and Enterprise 64/128.
 Oric-1 and Atmos support is already available.
 
 ## Amstrad CPC profiles

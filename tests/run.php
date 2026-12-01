@@ -1338,6 +1338,104 @@ try {
         'TRS-80 accepts valid BASIC line number zero'
     );
 
+    $cocoDragonInput = $writeFixture(
+        'coco-dragon-sample.bas',
+        "10 PRINT \"HI\": GOTO 20\n20 IF A=1 THEN END\n"
+    );
+    $cocoDragonProfiles = array(
+        'COCO1' => array("CoCo", "\x81\xA5", "\xB3", "\xA7"),
+        'COCO2' => array("CoCo", "\x81\xA5", "\xB3", "\xA7"),
+        'DRAGON32' => array("Dragon", "\x81\xBC", "\xCB", "\xBF"),
+        'DRAGON64' => array("Dragon", "\x81\xBC", "\xCB", "\xBF")
+    );
+    foreach ($cocoDragonProfiles as $machine => $profile) {
+        list($family, $goToTokens, $equalsToken, $thenToken) = $profile;
+        $base = strtolower($machine).'-output';
+        $result = $run(
+            array($cocoDragonInput, '-m', $machine, '-n', 'DEMO', '-wr', '22050', '-wi', '-o', $base.'.cas'),
+            $work
+        );
+        $basPath = $work.DIRECTORY_SEPARATOR.$base.'.bas';
+        $casPath = $work.DIRECTORY_SEPARATOR.$base.'.cas';
+        $wavPath = $work.DIRECTORY_SEPARATOR.$base.'.wav';
+        $bas = is_file($basPath) ? file_get_contents($basPath) : '';
+        $cas = is_file($casPath) ? file_get_contents($casPath) : '';
+        $wav = is_file($wavPath) ? file_get_contents($wavPath) : '';
+        $check(
+            $result['status'] === 0 && $bas !== '' && $cas !== '' && $wav !== ''
+                && strpos($result['output'], 'Warning:') === false,
+            $machine.' creates editable BAS, CAS, and WAV outputs'
+        );
+        $check(
+            $bas === "10 PRINT \"HI\": GOTO 20\r\n20 IF A=1 THEN END\r\n",
+            $machine.' BAS preserves the editable ASCII listing'
+        );
+
+        $firstText = "\x87 \"HI\": ".$goToTokens." 20";
+        $secondText = "\x85 A".$equalsToken."1 ".$thenToken."\x8A";
+        $firstLineAddress = 0x1E00;
+        $secondLineAddress = $firstLineAddress + 4 + strlen($firstText) + 1;
+        $endAddress = $secondLineAddress + 4 + strlen($secondText) + 1;
+        $program = pack('n', $secondLineAddress).pack('n', 10).$firstText."\0"
+            .pack('n', $endAddress).pack('n', 20).$secondText."\0\0\0";
+        $headerData = 'DEMO    '."\0\0\0".pack('n', 0).pack('n', 0);
+        $headerBlock = "\x55\x3C\x00\x0F".$headerData
+            .chr((0x00 + 15 + array_sum(array_values(unpack('C*', $headerData)))) & 0xFF)."\x55";
+        $dataBlock = "\x55\x3C\x01".chr(strlen($program)).$program
+            .chr((0x01 + strlen($program) + array_sum(array_values(unpack('C*', $program)))) & 0xFF)."\x55";
+        $eofBlock = "\x55\x3C\xFF\x00\xFF\x55";
+        $expectedCas = str_repeat("\x55", 128).$headerBlock.str_repeat("\x55", 128).$dataBlock.$eofBlock;
+        $check(
+            $cas === $expectedCas,
+            $machine.' CAS has the padded BASIC header, linked tokenized lines, and valid block checksums'
+        );
+
+        $bitUnits = 0;
+        for ($byteIndex = 0; $byteIndex < strlen($cas); $byteIndex++) {
+            $byte = ord($cas[$byteIndex]);
+            for ($bit = 7; $bit >= 0; $bit--)
+                $bitUnits += ($byte & (1 << $bit)) !== 0 ? 1 : 2;
+        }
+        $expectedWavSamples = (int)round(($bitUnits / 2400 + 0.5) * 22050);
+        $wavDataLength = strlen($wav) >= 44 ? unpack('Vlength', substr($wav, 40, 4))['length'] : 0;
+        $check(
+            substr($wav, 0, 4) === 'RIFF' && substr($wav, 8, 8) === "WAVEfmt "
+                && unpack('Vrate', substr($wav, 24, 4))['rate'] === 22050
+                && $wavDataLength === $expectedWavSamples
+                && ord($wav[44]) > 0 && ord($wav[44]) < 0x80,
+            $machine.' WAV uses 1200/2400 Hz FSK, half-second inter-block silence, and signal inversion'
+        );
+    }
+
+    foreach (array('Tandy Color Computer 1', 'Tandy Color Computer 2', 'Dragon 32', 'Dragon 64') as $alias) {
+        $aliasBase = 'coco-dragon-alias-'.str_replace(' ', '-', strtolower($alias));
+        $aliasResult = $run(
+            array($cocoDragonInput, '-m', $alias, '-o', $aliasBase.'.cas'),
+            $work
+        );
+        $check(
+            $aliasResult['status'] === 0
+                && is_file($work.DIRECTORY_SEPARATOR.$aliasBase.'.bas')
+                && is_file($work.DIRECTORY_SEPARATOR.$aliasBase.'.cas')
+                && is_file($work.DIRECTORY_SEPARATOR.$aliasBase.'.wav'),
+            $alias.' machine name selects its BASIC profile'
+        );
+    }
+
+    $cocoDragonBadLineInput = $writeFixture('coco-dragon-bad-line.bas', "32768 END\n");
+    $cocoDragonBadLine = $run(
+        array($cocoDragonBadLineInput, '-m', 'DRAGON32', '-o', 'coco-dragon-bad-line.cas'),
+        $work
+    );
+    $check(
+        $cocoDragonBadLine['status'] === 2
+            && strpos($cocoDragonBadLine['output'], '0 through 32767') !== false
+            && !file_exists($work.DIRECTORY_SEPARATOR.'coco-dragon-bad-line.bas')
+            && !file_exists($work.DIRECTORY_SEPARATOR.'coco-dragon-bad-line.cas')
+            && !file_exists($work.DIRECTORY_SEPARATOR.'coco-dragon-bad-line.wav'),
+        'CoCo and Dragon reject unsafe line numbers before writing outputs'
+    );
+
     $timexOnErrInput = $writeFixture(
         'timex-on-err.bas',
         "10 ON ERR GOTO 100\n20 PRINT \"OK\"\n100 PRINT \"HANDLED\"\n"
